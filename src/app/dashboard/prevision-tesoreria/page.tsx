@@ -12,7 +12,7 @@ import { HORIZON_MAX_MONTHS, ORIGIN_LABEL, horizonEnd, movimientos, resolveHoriz
 import { Tbl } from '../components/cuadro/xlsx';
 import { SaberMas } from '../components/cuadro/info';
 import {
-  C, DAY, MES, baseOpts, compact, companyColor, e0, e2, entColor, fD, fM, fonts, gradientFill, rgba, toIso, toTime, zeroLine,
+  C, COMPANY_COLORS, DAY, MES, baseOpts, compact, companyColor, e0, e2, entColor, fD, fM, fonts, gradientFill, rgba, toIso, toTime, zeroLine,
 } from '../components/cuadro/lib';
 
 const DOW = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
@@ -26,10 +26,19 @@ function Toggle({ checked, onChange, label, color, radio = false }: { checked: b
   );
 }
 
+const LINE_BY_KEY = 'portal_cf_line_by_v1';
+/** Color de la línea de cada diario: la paleta de compañías y, si se acaba, tonos repartidos. */
+const journalLineColor = (i: number) => (i < COMPANY_COLORS.length ? COMPANY_COLORS[i] : `hsl(${(i * 47) % 360} 55% 42%)`);
+
 export default function PrevisionTesoreriaPage() {
   const [selected, setSelected] = useCompanySelection();
   const [horizonDate, setHorizonDate] = useHorizonDate();
   const [toggles, setT] = useToggles();
+  // Saldo previsto diario: total (grupo y compañías) o una línea por diario
+  const [lineBy, setLineByState] = useState<'total' | 'journal'>(() => {
+    try { return typeof window !== 'undefined' && localStorage.getItem(LINE_BY_KEY) === 'journal' ? 'journal' : 'total'; } catch { return 'total'; }
+  });
+  const setLineBy = (v: 'total' | 'journal') => { setLineByState(v); try { localStorage.setItem(LINE_BY_KEY, v); } catch { /* sin almacenamiento */ } };
   const [journalSel, setJournalSel] = useJournalSelection();
   const [data, setData] = useState<AccountingForecastResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -123,7 +132,24 @@ export default function PrevisionTesoreriaPage() {
       backgroundColor: gradientFill(mainColor), fill: true, pointRadius: 0, borderWidth: 2.5, stepped: true,
     }];
     const lineLegend = [{ label: String(ds[0].label), color: mainColor }];
-    if (group) {
+    if (lineBy === 'journal') {
+      // Una línea por diario elegido; lo que no tiene diario (p. ej. ajustes sin diario) va en «Sin diario»
+      const shortOfCid = (cid: number) => companies.find((c) => c.id === cid)?.short ?? '';
+      journals.forEach((j, k) => {
+        const col = journalLineColor(k);
+        const sj = serie(movs.filter((m) => m.journal_id === j.id), [j], t, today, end);
+        const label = group ? `${shortOfCid(j.company_id)} · ${j.name}` : j.name;
+        ds.push({ label, data: sj.vals, borderColor: col, fill: false, pointRadius: 0, borderWidth: 1.8, stepped: true });
+        lineLegend.push({ label, color: col });
+      });
+      const ids = new Set(journals.map((j) => j.id));
+      const loose = movs.filter((m) => !m.journal_id || !ids.has(m.journal_id));
+      if (loose.length) {
+        const sl = serie(loose, [], t, today, end);
+        ds.push({ label: 'Sin diario', data: sl.vals, borderColor: C.estim, borderDash: [3, 3], fill: false, pointRadius: 0, borderWidth: 1.6, stepped: true });
+        lineLegend.push({ label: 'Sin diario', color: C.estim });
+      }
+    } else if (group) {
       for (const cid of sel) {
         const idx = companies.findIndex((c) => c.id === cid);
         const sc = serie(movs.filter((m) => m.company_id === cid), selectedJournals(data, t, cid), t, today, end);
@@ -163,7 +189,7 @@ export default function PrevisionTesoreriaPage() {
       today, end, title, movs, journals, T, water, nets, mxAbs, weeks, monthLabels, byDay, line, lineLegend, mes, rows, prox,
       daysToNeg: T.neg ? Math.round((toTime(T.neg) - t0) / DAY) : 0,
     };
-  }, [data, horizonDate, t]);
+  }, [data, horizonDate, t, lineBy]);
 
   const companies = data?.companies ?? [];
   const tagStyle = (cid: number) => { const col = companyColor(companies.findIndex((c) => c.id === cid)); return { '--tagbg': rgba(col, 0.13), '--tagc': col } as CSSProperties; };
@@ -237,7 +263,13 @@ export default function PrevisionTesoreriaPage() {
           </div>
 
           <div className="card">
-            <h2><span className="ic" style={{ background: 'var(--accent-soft)', color: C.accent }}>⟋</span>Saldo previsto de tesorería <small>diario</small><SaberMas id="p_saldo_diario" /></h2>
+            <div className="afhead">
+              <h2><span className="ic" style={{ background: 'var(--accent-soft)', color: C.accent }}>⟋</span>Saldo previsto de tesorería <small>diario</small><SaberMas id="p_saldo_diario" /></h2>
+              <div className="subtabs" role="tablist" aria-label="Mostrar el saldo">
+                <button type="button" aria-pressed={lineBy === 'total'} onClick={() => setLineBy('total')}>Total</button>
+                <button type="button" aria-pressed={lineBy === 'journal'} onClick={() => setLineBy('journal')}>Por diario</button>
+              </div>
+            </div>
             <div className="legend">{calc.lineLegend.map((l) => <span key={l.label} className="ln" style={{ '--c': l.color } as CSSProperties}>{l.label}</span>)}</div>
             <ChartCanvas config={calc.line} className="chart tall" />
           </div>
