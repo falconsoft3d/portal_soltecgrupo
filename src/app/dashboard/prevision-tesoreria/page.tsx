@@ -188,7 +188,7 @@ export default function PrevisionTesoreriaPage() {
               <Toggle radio checked={t.base === 'book'} onChange={() => setT({ base: 'book' })} label="Partir del saldo contable" color={C.ink} />
               <Toggle radio checked={t.base === 'statement'} onChange={() => setT({ base: 'statement' })} label="Partir del último estado de cuenta" color={C.ink} />
             </div>
-            <div className="note">Cobros y pagos programados: pagos de Odoo con fecha igual o posterior a hoy (pagarés y confirming). Ajustes de periodo: asientos recurrentes de Odoo. La estimación reparte el importe pendiente no vencido de facturas a partes iguales en los días laborables de los próximos 60 días.</div>
+            <div className="note">Cobros y pagos programados: pagos de Odoo con fecha igual o posterior a hoy (pagarés y confirming). Ajustes de periodo: los de Contabilidad › Previsión de Tesorería de Odoo y los asientos recurrentes. La estimación reparte el importe pendiente no vencido de facturas a partes iguales en los días laborables de los próximos 60 días.</div>
           </div>
 
           {calc.T.neg ? (
@@ -286,19 +286,19 @@ export default function PrevisionTesoreriaPage() {
           </div>
 
           <div className="card">
-            <h2>Ajustes de periodo <small>tal como están en Odoo (asientos recurrentes)</small><SaberMas id="p_ajustes" /></h2>
+            <h2>Ajustes de periodo <small>Previsión de Tesorería de Odoo y asientos recurrentes</small><SaberMas id="p_ajustes" /></h2>
             <Tbl name="Ajustes de periodo" className="tbl scroll">
               <table>
                 <thead><tr><th>Compañía</th><th>Descripción</th><th>Diario</th><th>Inicio</th><th>Fin</th><th className="n">Importe</th><th className="n">Cada</th><th>Próximo cargo</th></tr></thead>
                 <tbody>
-                  {(data?.adjustments ?? []).length === 0 && <tr><td colSpan={8} className="muted">No hay asientos recurrentes que muevan bancos o caja.</td></tr>}
+                  {(data?.adjustments ?? []).length === 0 && <tr><td colSpan={8} className="muted">No hay ajustes de periodo vigentes.</td></tr>}
                   {(data?.adjustments ?? []).slice().sort((a, b) => a.amount - b.amount).map((a) => (
-                    <tr key={a.id}>
+                    <tr key={`${a.source ?? 'recurring'}-${a.id}`}>
                       <td><span className="ctag" style={tagStyle(a.company_id)}>{shortOf(a.company_id)}</span></td>
-                      <td><b>{a.name}</b></td><td>{a.journal}</td><td>{fD(a.start)}</td><td>{a.until ? fD(a.until) : 'Sin fin'}</td>
+                      <td><b>{a.name}</b>{a.source === 'recurring' && <span className="muted"> · asiento recurrente</span>}</td><td>{a.journal || '—'}</td><td>{fD(a.start)}</td><td>{a.until ? fD(a.until) : 'Sin fin'}</td>
                       <td className={`n ${a.amount < 0 ? 'neg' : 'pos'}`}>{e2(a.amount)}</td>
-                      <td className="n">{a.months ? `${a.months} ${a.months > 1 ? 'meses' : 'mes'}` : 'Una vez'}</td>
-                      <td>{fD(a.next_date)}</td>
+                      <td className="n">{a.months ? `${a.months} ${a.months > 1 ? 'meses' : 'mes'}` : 'Una vez'}{a.only_business_days ? ' · laborables' : ''}</td>
+                      <td>{a.next_date ? fD(a.next_date) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>

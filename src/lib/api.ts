@@ -1314,15 +1314,18 @@ export interface AccountingForecastEvent {
 
 export interface AccountingAdjustment {
   id: number;
+  /** 'period' = Contabilidad › Previsión de Tesorería; 'recurring' = asiento recurrente en borrador */
+  source?: 'period' | 'recurring';
   name: string;
-  journal_id: number;
+  journal_id: number | false;
   journal: string;
   company_id: number;
   start: string;
   until: string | null;
   months: number;
-  next_date: string;
+  next_date: string | null;
   amount: number;
+  only_business_days?: boolean;
 }
 
 export interface AccountingForecastJournal {

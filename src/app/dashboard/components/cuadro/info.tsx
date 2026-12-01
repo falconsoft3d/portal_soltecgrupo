@@ -201,7 +201,7 @@ export const INFO: Record<string, Ficha> = {
   p_ajustes: {
     t: 'Ajustes de periodo',
     que: 'Los cargos y abonos que se repiten (nóminas, préstamos, renting, seguros, impuestos…) tal como están configurados en Odoo.',
-    calc: 'Son los asientos en borrador con «Contabilizar automáticamente» mensual, trimestral, anual o en una fecha, que mueven una cuenta de banco o caja. Importe: lo que mueven en esas cuentas. Inicio: fecha del primer asiento de la serie. Fin: «Contabilizar hasta». Próximo cargo: fecha del borrador pendiente. Las cuotas se repiten el mismo día del mes hasta la fecha fin (sin fin, hasta 36 meses).',
+    calc: 'Salen de Contabilidad › Previsión de Tesorería: cada registro se repite cada «Periodo mensual» meses (0 = cada mes) el mismo día que la fecha inicio, hasta la fecha fin; con «Solo laborables», si cae en sábado o domingo pasa al lunes. Solo cuentan los cargos desde hoy (los anteriores se dan por pagados). También se suman los asientos en borrador con «Contabilizar automáticamente» mensual, trimestral, anual o en una fecha, que mueven una cuenta de banco o caja. Importe: lo que mueven en esas cuentas. Inicio: fecha del primer asiento de la serie. Fin: «Contabilizar hasta». Próximo cargo: fecha del borrador pendiente. Las cuotas se repiten el mismo día del mes hasta la fecha fin (sin fin, hasta 36 meses).',
     leer: 'Ordenados de mayor salida a menor. Revisa que los importes y fechas fin sean los actuales.',
     ojo: 'Un asiento recurrente que no toca bancos (por ejemplo, una factura de alquiler) no aparece aquí: se recoge cuando la factura se publica (en la estimación o al pagarse).',
   },
