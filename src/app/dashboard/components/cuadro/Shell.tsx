@@ -21,19 +21,21 @@ const TABS = [
   { href: '/dashboard/apuntes', label: 'Apuntes contables', icon: Icon.conta },
 ];
 
-export const HORIZONS = [3, 6, 12, 24];
-const HORIZON_KEY = 'portal_cf_horizon_v1';
+const HORIZON_KEY = 'portal_cf_horizon_date_v1';
 
-/** Horizonte de previsión compartido entre páginas (se recuerda en el navegador). */
-export function useHorizon(): [number, (h: number) => void] {
-  const [h, setH] = useState<number>(() => {
+/**
+ * Fecha fin de la previsión elegida (AAAA-MM-DD), compartida entre páginas y recordada en el navegador.
+ * null = sin elegir (las páginas usan un año desde hoy, ver resolveHorizonEnd).
+ */
+export function useHorizonDate(): [string | null, (d: string) => void] {
+  const [d, setD] = useState<string | null>(() => {
     try {
-      const v = Number(typeof window !== 'undefined' ? localStorage.getItem(HORIZON_KEY) : NaN);
-      return HORIZONS.includes(v) ? v : 12;
-    } catch { return 12; }
+      const v = typeof window !== 'undefined' ? localStorage.getItem(HORIZON_KEY) : null;
+      return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+    } catch { return null; }
   });
-  const update = (v: number) => { setH(v); try { localStorage.setItem(HORIZON_KEY, String(v)); } catch { /* sin almacenamiento */ } };
-  return [h, update];
+  const update = (v: string) => { setD(v); try { localStorage.setItem(HORIZON_KEY, v); } catch { /* sin almacenamiento */ } };
+  return [d, update];
 }
 
 export interface MultiOption { id: number; label: string; color?: string; group?: string; hint?: string }
@@ -145,15 +147,18 @@ function HelpButton({ path }: { path: string }) {
 }
 
 export default function Shell({
-  today, companies, selected, onCompanies, horizon, onHorizon, children, loading = false, error = '', extraControls,
+  today, companies, selected, onCompanies, horizonEnd, horizonMin, horizonMax, onHorizonEnd, children, loading = false, error = '', extraControls,
 }: {
   extraControls?: ReactNode;
   today?: string;
   companies?: AccountingCompany[];
   selected: number[];
   onCompanies: (ids: number[]) => void;
-  horizon?: number;
-  onHorizon?: (h: number) => void;
+  /** Fecha fin de la previsión (AAAA-MM-DD) y su rango permitido. */
+  horizonEnd?: string;
+  horizonMin?: string;
+  horizonMax?: string;
+  onHorizonEnd?: (d: string) => void;
   children: ReactNode;
   loading?: boolean;
   error?: string;
@@ -173,10 +178,18 @@ export default function Shell({
             <div className="ctrls">
               {companies && <CompanyDropdown companies={companies} selected={selected} onChange={onCompanies} />}
               {extraControls}
-              {horizon !== undefined && onHorizon && (
-                <select className="cf-select" value={horizon} onChange={(e) => onHorizon(Number(e.target.value))} aria-label="Horizonte de previsión">
-                  {HORIZONS.map((h) => <option key={h} value={h}>Horizonte {h} meses</option>)}
-                </select>
+              {horizonEnd && onHorizonEnd && (
+                <label className="cf-select cf-date" title="Fecha hasta la que se calcula la previsión">
+                  Hasta
+                  <input
+                    type="date"
+                    value={horizonEnd}
+                    min={horizonMin}
+                    max={horizonMax}
+                    onChange={(e) => { if (e.target.value) onHorizonEnd(e.target.value); }}
+                    aria-label="Fecha fin de la previsión"
+                  />
+                </label>
               )}
             </div>
           </div>

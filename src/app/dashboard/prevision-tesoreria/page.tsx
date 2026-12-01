@@ -4,11 +4,11 @@ import { CSSProperties, useEffect, useMemo, useState } from 'react';
 import { apiAccountingForecast, AccountingForecastResponse } from '@/lib/api';
 import { getToken } from '@/lib/auth';
 import { useCompanySelection } from '../components/AccountingUi';
-import Shell, { MultiSelect, useHorizon } from '../components/cuadro/Shell';
+import Shell, { MultiSelect, useHorizonDate } from '../components/cuadro/Shell';
 import ChartCanvas from '../components/cuadro/ChartCanvas';
 import { Icon } from '../components/cuadro/icons';
 import { Drill } from '../components/cuadro/drill';
-import { ORIGIN_LABEL, horizonEnd, movimientos, selectedJournals, serie, useJournalSelection, useToggles } from '../components/cuadro/forecast';
+import { HORIZON_MAX_MONTHS, ORIGIN_LABEL, horizonEnd, movimientos, resolveHorizonEnd, selectedJournals, serie, useJournalSelection, useToggles } from '../components/cuadro/forecast';
 import { Tbl } from '../components/cuadro/xlsx';
 import { SaberMas } from '../components/cuadro/info';
 import {
@@ -28,7 +28,7 @@ function Toggle({ checked, onChange, label, color, radio = false }: { checked: b
 
 export default function PrevisionTesoreriaPage() {
   const [selected, setSelected] = useCompanySelection();
-  const [horizon, setHorizon] = useHorizon();
+  const [horizonDate, setHorizonDate] = useHorizonDate();
   const [toggles, setT] = useToggles();
   const [journalSel, setJournalSel] = useJournalSelection();
   const [data, setData] = useState<AccountingForecastResponse | null>(null);
@@ -66,7 +66,7 @@ export default function PrevisionTesoreriaPage() {
 
   const calc = useMemo(() => {
     if (!data?.success || !data.today) return null;
-    const today = data.today, end = horizonEnd(today, horizon);
+    const today = data.today, end = resolveHorizonEnd(today, horizonDate);
     const companies = data.companies ?? [];
     const sel = data.selected_company_ids ?? [];
     const movs = movimientos(data, t, end);
@@ -101,16 +101,21 @@ export default function PrevisionTesoreriaPage() {
     // Calendario de calor (semanas en columnas, de lunes a domingo)
     const t0 = toTime(today);
     const startT = t0 - ((new Date(t0).getUTCDay() + 6) % 7) * DAY;
-    const endHeat = toTime(horizonEnd(today, 6));
+    // Siempre 12 meses, sea cual sea la fecha fin elegida
+    const heatEndIso = horizonEnd(today, 12);
+    const endHeat = toTime(heatEndIso);
+    const heatMovs = heatEndIso === end ? movs : movimientos(data, t, heatEndIso);
+    const heatDia = new Map<string, number>();
+    heatMovs.forEach((m) => heatDia.set(m.date, (heatDia.get(m.date) ?? 0) + m.amount));
     const nets: { d: string; v: number | null }[] = [];
-    for (let tt = startT; tt <= endHeat; tt += DAY) nets.push({ d: toIso(tt), v: tt < t0 ? null : (T.porDia.get(toIso(tt)) ?? 0) });
+    for (let tt = startT; tt <= endHeat; tt += DAY) nets.push({ d: toIso(tt), v: tt < t0 ? null : (heatDia.get(toIso(tt)) ?? 0) });
     const mxAbs = Math.max(1, ...nets.map((n) => Math.abs(n.v ?? 0)));
     const weeks = Math.ceil(nets.length / 7);
     const monthLabels: string[] = [];
     let lastM = -1;
     for (let w = 0; w < weeks; w++) { const m = Number(nets[w * 7].d.slice(5, 7)) - 1; monthLabels.push(m !== lastM ? MES[m] : ''); lastM = m; }
     const byDay = new Map<string, typeof movs>();
-    movs.forEach((m) => { if (!byDay.has(m.date)) byDay.set(m.date, []); byDay.get(m.date)!.push(m); });
+    heatMovs.forEach((m) => { if (!byDay.has(m.date)) byDay.set(m.date, []); byDay.get(m.date)!.push(m); });
 
     // Saldo previsto diario (grupo + cada compañía)
     const ds: Record<string, unknown>[] = [{
@@ -158,7 +163,7 @@ export default function PrevisionTesoreriaPage() {
       today, end, title, movs, journals, T, water, nets, mxAbs, weeks, monthLabels, byDay, line, lineLegend, mes, rows, prox,
       daysToNeg: T.neg ? Math.round((toTime(T.neg) - t0) / DAY) : 0,
     };
-  }, [data, horizon, t]);
+  }, [data, horizonDate, t]);
 
   const companies = data?.companies ?? [];
   const tagStyle = (cid: number) => { const col = companyColor(companies.findIndex((c) => c.id === cid)); return { '--tagbg': rgba(col, 0.13), '--tagc': col } as CSSProperties; };
@@ -169,7 +174,10 @@ export default function PrevisionTesoreriaPage() {
 
   return (
     <Shell today={data?.today} companies={data?.companies} selected={selected} onCompanies={changeCompanies}
-      horizon={horizon} onHorizon={setHorizon} loading={loading && !!data} error={error}
+      horizonEnd={data?.today ? resolveHorizonEnd(data.today, horizonDate) : undefined}
+      horizonMin={data?.today ? toIso(toTime(data.today) + DAY) : undefined}
+      horizonMax={data?.today ? horizonEnd(data.today, HORIZON_MAX_MONTHS) : undefined}
+      onHorizonEnd={setHorizonDate} loading={loading && !!data} error={error}
       extraControls={journalOptions.length > 0 && (
         <MultiSelect options={journalOptions} selected={validJournals} onChange={setJournalSel}
           allLabel="Todos los diarios" unit={['diario', 'diarios']} title="Diarios de banco y efectivo" />
@@ -209,7 +217,7 @@ export default function PrevisionTesoreriaPage() {
           <div className="grid k2">
             <div className="card"><h2><span className="ic" style={{ background: 'var(--accent-soft)', color: C.accent }}>▤</span>De hoy al final del horizonte <small>cascada del saldo</small><SaberMas id="p_cascada" /></h2><ChartCanvas config={calc.water} /></div>
             <div className="card">
-              <h2><span className="ic" style={{ background: 'var(--accent-soft)', color: C.accent }}>▦</span>Calendario de movimientos <small>neto diario · próximos 6 meses</small><SaberMas id="p_calendario" /></h2>
+              <h2><span className="ic" style={{ background: 'var(--accent-soft)', color: C.accent }}>▦</span>Calendario de movimientos <small>neto diario · próximos 12 meses</small><SaberMas id="p_calendario" /></h2>
               <div className="heat">
                 <div className="months">{calc.monthLabels.map((m, i) => <span key={i}>{m}</span>)}</div>
                 <div className="body">

@@ -170,7 +170,7 @@ export const INFO: Record<string, Ficha> = {
   },
   p_calendario: {
     t: 'Calendario de movimientos',
-    que: 'El neto previsto de cada día de los próximos 6 meses, como un calendario.',
+    que: 'El neto previsto de cada día de los próximos 12 meses, como un calendario.',
     calc: 'Cada columna es una semana y cada fila un día (de lunes a domingo). El color es el neto del día: verde si entra más de lo que sale y coral si sale más. La intensidad es proporcional al mayor movimiento del periodo. Gris: sin movimientos.',
     leer: 'Permite ver los días concentrados (nóminas, impuestos, vencimientos de pagarés). Pasa el ratón por un día para ver sus movimientos.',
   },

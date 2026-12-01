@@ -56,6 +56,17 @@ export function useJournalSelection(): [number[], (ids: number[]) => void] {
 
 export const horizonEnd = (today: string, months: number) => addMonthsIso(today, months);
 
+/** Odoo manda movimientos previstos hasta 36 meses vista; por defecto se mira un año. */
+export const HORIZON_MAX_MONTHS = 36;
+export const HORIZON_DEFAULT_MONTHS = 12;
+
+/** Fecha fin de la previsión: la elegida, si es posterior a hoy y no pasa del máximo; si no, un año desde hoy. */
+export function resolveHorizonEnd(today: string, chosen: string | null): string {
+  const max = addMonthsIso(today, HORIZON_MAX_MONTHS);
+  if (!chosen || !/^\d{4}-\d{2}-\d{2}$/.test(chosen) || chosen <= today) return addMonthsIso(today, HORIZON_DEFAULT_MONTHS);
+  return chosen > max ? max : chosen;
+}
+
 export function selectedJournals(data: AccountingForecastResponse, t: Toggles, companyId?: number): AccountingForecastJournal[] {
   const ids = t.journalIds ?? [];
   return (data.journals ?? []).filter((j) => (t.cart || !j.portfolio)

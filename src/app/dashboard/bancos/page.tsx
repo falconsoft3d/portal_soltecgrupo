@@ -4,13 +4,13 @@ import { CSSProperties, useEffect, useMemo, useState } from 'react';
 import { apiAccountingForecast, AccountingForecastJournal, AccountingForecastResponse } from '@/lib/api';
 import { getToken } from '@/lib/auth';
 import { useCompanySelection } from '../components/AccountingUi';
-import Shell, { useHorizon } from '../components/cuadro/Shell';
+import Shell, { useHorizonDate } from '../components/cuadro/Shell';
 import ChartCanvas from '../components/cuadro/ChartCanvas';
 import { KIND_ICON } from '../components/cuadro/icons';
 import { Drill, chartDrill } from '../components/cuadro/drill';
 import { useRouter } from 'next/navigation';
-import { ORIGIN_LABEL, Serie, baseBalance, horizonEnd, movimientos, serie, useToggles } from '../components/cuadro/forecast';
-import { C, baseOpts, companyColor, compact, e0, e2, entColor, fD, fonts, gradientFill, hbarOpts, rgba, zeroLine } from '../components/cuadro/lib';
+import { HORIZON_MAX_MONTHS, ORIGIN_LABEL, Serie, baseBalance, horizonEnd, movimientos, resolveHorizonEnd, serie, useToggles } from '../components/cuadro/forecast';
+import { C, DAY, baseOpts, companyColor, compact, e0, e2, entColor, fD, fonts, gradientFill, hbarOpts, rgba, toIso, toTime, zeroLine } from '../components/cuadro/lib';
 import { Tbl } from '../components/cuadro/xlsx';
 import { SaberMas } from '../components/cuadro/info';
 
@@ -35,7 +35,7 @@ const shortName = (n: string) => n.replace(/^TARJETA /i, 'TARJ. ').replace(/^EFE
 
 export default function BancosPage() {
   const [selected, setSelected] = useCompanySelection();
-  const [horizon, setHorizon] = useHorizon();
+  const [horizonDate, setHorizonDate] = useHorizonDate();
   const [t] = useToggles();
   const [data, setData] = useState<AccountingForecastResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -62,7 +62,7 @@ export default function BancosPage() {
 
   const calc = useMemo(() => {
     if (!data?.success || !data.today) return null;
-    const today = data.today, end = horizonEnd(today, horizon);
+    const today = data.today, end = resolveHorizonEnd(today, horizonDate);
     // En Bancos se ven todos los diarios (también los de cartera)
     const tb = { ...t, cart: true };
     const movs = movimientos(data, tb, end);
@@ -91,7 +91,7 @@ export default function BancosPage() {
     const conc = { type: 'bar', data: { labels: cc.map((b) => b.name), datasets: [{ data: cc.map((b) => b.pending_count), backgroundColor: cc.map((b) => (b.pending_count >= 10 ? C.neg : b.pending_count >= 5 ? C.warn : C.pos)), borderRadius: 5, barThickness: 16 }] }, options: oq };
 
     return { today, end, tb, movs, banks, ser, cmp, conc, hasConc: cc.length > 0 };
-  }, [data, horizon, t, router]);
+  }, [data, horizonDate, t, router]);
 
   const companies = data?.companies ?? [];
   const current: AccountingForecastJournal | undefined = calc ? (calc.banks.find((b) => b.id === bankId) ?? calc.banks[0]) : undefined;
@@ -108,7 +108,10 @@ export default function BancosPage() {
 
   return (
     <Shell today={data?.today} companies={data?.companies} selected={selected} onCompanies={changeCompanies}
-      horizon={horizon} onHorizon={setHorizon} loading={loading && !!data} error={error}>
+      horizonEnd={data?.today ? resolveHorizonEnd(data.today, horizonDate) : undefined}
+      horizonMin={data?.today ? toIso(toTime(data.today) + DAY) : undefined}
+      horizonMax={data?.today ? horizonEnd(data.today, HORIZON_MAX_MONTHS) : undefined}
+      onHorizonEnd={setHorizonDate} loading={loading && !!data} error={error}>
       {loading && !data ? <div className="empty">Cargando…</div> : calc && (
         <section className="panel">
           <div className="grid k2">
