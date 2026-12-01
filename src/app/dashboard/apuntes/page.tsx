@@ -185,7 +185,8 @@ function ApuntesInner() {
   const search = () => { setLoading(true); setOffset(0); setFree({ ...form }); };
   const page = (o: number) => { setLoading(true); setOffset(o); };
 
-  const isDebt = spec.t === 'debt';
+  // Deuda y estimación: facturas pendientes, con vencimiento e importe pendiente
+  const isDebt = spec.t === 'debt' || spec.t === 'estim';
   const count = data?.count ?? 0;
   const lines = data?.lines ?? [];
   const totals = data?.totals;

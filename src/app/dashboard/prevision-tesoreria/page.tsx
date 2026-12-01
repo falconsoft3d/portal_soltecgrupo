@@ -1,13 +1,14 @@
 'use client';
 
 import { CSSProperties, useEffect, useMemo, useState } from 'react';
-import { apiAccountingForecast, AccountingForecastResponse } from '@/lib/api';
+import { useRouter } from 'next/navigation';
+import { apiAccountingForecast, AccountingDrillSpec, AccountingForecastResponse } from '@/lib/api';
 import { getToken } from '@/lib/auth';
 import { useCompanySelection } from '../components/AccountingUi';
 import Shell, { MultiSelect, useHorizonDate } from '../components/cuadro/Shell';
 import ChartCanvas from '../components/cuadro/ChartCanvas';
 import { Icon } from '../components/cuadro/icons';
-import { Drill } from '../components/cuadro/drill';
+import { Drill, drillHref } from '../components/cuadro/drill';
 import { HORIZON_MAX_MONTHS, ORIGIN_LABEL, horizonEnd, movimientos, resolveHorizonEnd, selectedJournals, serie, useJournalSelection, useToggles } from '../components/cuadro/forecast';
 import { Tbl } from '../components/cuadro/xlsx';
 import { SaberMas } from '../components/cuadro/info';
@@ -32,6 +33,7 @@ const journalLineColor = (i: number) => (i < COMPANY_COLORS.length ? COMPANY_COL
 
 export default function PrevisionTesoreriaPage() {
   const [selected, setSelected] = useCompanySelection();
+  const router = useRouter();
   const [horizonDate, setHorizonDate] = useHorizonDate();
   const [toggles, setT] = useToggles();
   // Saldo previsto diario: total (grupo y compañías) o una línea por diario
@@ -104,6 +106,25 @@ export default function PrevisionTesoreriaPage() {
     ow.plugins.tooltip.callbacks.label = (c: { raw: [number, number]; dataIndex: number }) => {
       const s = steps[c.dataIndex];
       return ` ${s[2] === 'total' ? e0(c.raw[1]) : `${s[1] >= 0 ? '+' : ''}${e0(s[1])}`}`;
+    };
+    // Pulsar una barra abre los apuntes que la forman (Ajustes: baja a su tabla, no son apuntes)
+    const jids = journals.map((j) => j.id);
+    const waterSpec = (k: string): AccountingDrillSpec | 'adj' | null => {
+      if (k === 'Saldo hoy') return { t: 'treasury', j: jids, c: sel, l: 'Saldo hoy (bancos y caja)' };
+      if (k === 'Cobros') return { t: 'sched', dir: 'in', to: end, j: jids, c: sel, l: `Cobros programados hasta ${fD(end)}` };
+      if (k === 'Pagos') return { t: 'sched', dir: 'out', to: end, j: jids, c: sel, l: `Pagos programados hasta ${fD(end)}` };
+      if (k === 'Estimación') return { t: 'estim', c: sel, l: 'Facturas pendientes no vencidas (base de la estimación)' };
+      if (k === 'Ajustes') return 'adj';
+      return null;
+    };
+    ow.onClick = (_e: unknown, els: { index: number }[]) => {
+      const sp = els[0] ? waterSpec(steps[els[0].index]?.[0] ?? '') : null;
+      if (sp === 'adj') document.getElementById('ajustes-periodo')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else if (sp) router.push(drillHref(sp));
+    };
+    ow.onHover = (e: { native?: { target?: EventTarget | null } }, els: { index: number }[]) => {
+      const el = e.native?.target as HTMLElement | undefined;
+      if (el) el.style.cursor = els.length && waterSpec(steps[els[0].index]?.[0] ?? '') ? 'pointer' : 'default';
     };
     const water = { type: 'bar', data: { labels: steps.map((s) => s[0]), datasets: [{ data: wd, backgroundColor: wc, borderRadius: 5, barPercentage: 0.7 }] }, options: ow, plugins: [zeroLine] };
 
@@ -198,7 +219,7 @@ export default function PrevisionTesoreriaPage() {
       today, end, title, movs, journals, T, water, nets, mxAbs, weeks, monthLabels, byDay, line, lineLegend, mes, rows, prox,
       daysToNeg: T.neg ? Math.round((toTime(T.neg) - t0) / DAY) : 0,
     };
-  }, [data, horizonDate, t, lineBy]);
+  }, [data, horizonDate, t, lineBy, router]);
 
   const companies = data?.companies ?? [];
   const tagStyle = (cid: number) => { const col = companyColor(companies.findIndex((c) => c.id === cid)); return { '--tagbg': rgba(col, 0.13), '--tagc': col } as CSSProperties; };
@@ -250,7 +271,7 @@ export default function PrevisionTesoreriaPage() {
           </div>
 
           <div className="grid k2">
-            <div className="card"><h2><span className="ic" style={{ background: 'var(--accent-soft)', color: C.accent }}>▤</span>De hoy al final del horizonte <small>cascada del saldo</small><SaberMas id="p_cascada" /></h2><ChartCanvas config={calc.water} /></div>
+            <div className="card"><h2><span className="ic" style={{ background: 'var(--accent-soft)', color: C.accent }}>▤</span>De hoy al final del horizonte <small>cascada del saldo · pulsa una barra para ver sus apuntes</small><SaberMas id="p_cascada" /></h2><ChartCanvas config={calc.water} /></div>
             <div className="card">
               <h2><span className="ic" style={{ background: 'var(--accent-soft)', color: C.accent }}>▦</span>Calendario de movimientos <small>neto diario · próximos 12 meses</small><SaberMas id="p_calendario" /></h2>
               <div className="heat">
@@ -335,7 +356,7 @@ export default function PrevisionTesoreriaPage() {
             </div>
           </div>
 
-          <div className="card">
+          <div className="card" id="ajustes-periodo" style={{ scrollMarginTop: 80 }}>
             <h2>Ajustes de periodo <small>Previsión de Tesorería de Odoo y asientos recurrentes</small><SaberMas id="p_ajustes" /></h2>
             <Tbl name="Ajustes de periodo" className="tbl scroll">
               <table>

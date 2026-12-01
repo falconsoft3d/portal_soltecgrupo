@@ -1388,6 +1388,8 @@ export type AccountingDrillSpec =
   | { t: 'debt'; side: 'customers' | 'suppliers'; overdue?: boolean; partner?: number; c?: number[]; l?: string }
   | { t: 'treasury'; j?: number[]; c?: number[]; l?: string }
   | { t: 'pay'; dir: 'in' | 'out'; month?: string; partner?: number; c?: number[]; l?: string }
+  | { t: 'sched'; dir: 'in' | 'out'; to?: string; j?: number[]; c?: number[]; l?: string }
+  | { t: 'estim'; c?: number[]; l?: string }
   | { t: 'acct'; key: string; year: number; m?: number[]; draft?: boolean; c?: number[]; l?: string }
   | { t: 'free'; from?: string; to?: string; account?: string; journal?: number; partner?: string; text?: string; draft?: boolean; c?: number[]; l?: string };
 
