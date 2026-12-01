@@ -23,6 +23,7 @@ import {
   ProjectBudgetItem,
 } from '@/lib/api';
 import { getToken } from '@/lib/auth';
+import { downloadXlsx } from '../components/cuadro/xlsx';
 
 function formatCurrency(value: number): string {
   const sign = value < 0 ? '-' : '';
@@ -390,6 +391,39 @@ const COLUMN_BLOCKS: { key: ColumnBlock; label: string }[] = [
   { key: 'act', label: 'Actual' },
 ];
 
+const MONTHS_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+function formatCertDate(value: string | false): string {
+  if (!value) return '—';
+  const [y, m, d] = value.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+/** Variación en % entre dos importes (null si no hay base). */
+function pctChange(current: number, previous: number): number | null {
+  if (!previous) return null;
+  return ((current - previous) / Math.abs(previous)) * 100;
+}
+
+function DeltaBadge({ current, previous, label }: { current: number; previous: number; label: string }) {
+  const pct = pctChange(current, previous);
+  if (pct === null) return <span className="text-xs text-gray-400">sin datos {label}</span>;
+  const up = pct >= 0;
+  return (
+    <span className={`text-xs font-semibold ${up ? 'text-emerald-700' : 'text-rose-600'}`}>
+      {up ? '▲' : '▼'} {Math.abs(pct).toLocaleString('es-ES', { maximumFractionDigits: 1 })} % {label}
+    </span>
+  );
+}
+
+/** Suma de lo certificado (estado Certificado) con fecha de certificación entre from y to (AAAA-MM-DD, incluidos). */
+function certifiedBetween(items: CertificationItem[], from: string, to: string): number {
+  return items.reduce((sum, c) => (c.state === 'done' && c.certification_date && c.certification_date >= from && c.certification_date <= to ? sum + c.total_certif : sum), 0);
+}
+
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const lastDayOfMonth = (y: number, m0: number) => new Date(y, m0 + 1, 0).getDate();
+
 export default function CertificacionesPage() {
   const [certifications, setCertifications] = useState<CertificationItem[]>([]);
   const [projects, setProjects] = useState<PortalProject[]>([]);
@@ -409,6 +443,7 @@ export default function CertificacionesPage() {
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const [openCertification, setOpenCertification] = useState<CertificationItem | null>(null);
+  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
   const [lines, setLines] = useState<CertificationLineItem[]>([]);
   const [isLoadingLines, setIsLoadingLines] = useState(false);
   const [savingLineId, setSavingLineId] = useState<number | null>(null);
@@ -892,6 +927,57 @@ export default function CertificacionesPage() {
   }
 
 
+  // Listado agrupado por proyecto (orden alfabético); dentro, las más recientes primero
+  const projectGroups = useMemo(() => {
+    const map = new Map<string, { key: string; name: string; items: CertificationItem[] }>();
+    for (const c of certifications) {
+      const key = c.project_id ? String(c.project_id) : 'none';
+      if (!map.has(key)) map.set(key, { key, name: c.project_name || 'Sin proyecto', items: [] });
+      map.get(key)!.items.push(c);
+    }
+    const groups = Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    for (const g of groups) {
+      g.items.sort((a, b) => (String(b.certification_date || '')).localeCompare(String(a.certification_date || '')) || b.name.localeCompare(a.name));
+    }
+    return groups.map((g) => ({
+      ...g,
+      certified: g.items.filter((c) => c.state === 'done').reduce((s, c) => s + c.total_certif, 0),
+      pending: g.items.filter((c) => c.state !== 'done' && c.state !== 'cancelled').length,
+      lastDate: g.items.map((c) => c.certification_date || '').sort().pop() || '',
+    }));
+  }, [certifications]);
+  const allProjectsExpanded = projectGroups.length > 0 && projectGroups.every((g) => expandedProjects.has(g.key));
+  function toggleProject(key: string) {
+    setExpandedProjects((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  }
+
+  // KPI: certificado (estado Certificado, por fecha de certificación) del año y del mes, frente al periodo anterior
+  const certKpis = useMemo(() => {
+    const now = new Date();
+    const y = now.getFullYear(), m0 = now.getMonth(), d = now.getDate();
+    const today = isoDay(now);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const ytd = certifiedBetween(certifications, `${y}-01-01`, today);
+    const ytdPrev = certifiedBetween(certifications, `${y - 1}-01-01`, `${y - 1}-${pad(m0 + 1)}-${pad(Math.min(d, lastDayOfMonth(y - 1, m0)))}`);
+    const prevYearFull = certifiedBetween(certifications, `${y - 1}-01-01`, `${y - 1}-12-31`);
+    const pmY = m0 === 0 ? y - 1 : y, pm0 = m0 === 0 ? 11 : m0 - 1;
+    const mtd = certifiedBetween(certifications, `${y}-${pad(m0 + 1)}-01`, today);
+    const mtdPrevMonth = certifiedBetween(certifications, `${pmY}-${pad(pm0 + 1)}-01`, `${pmY}-${pad(pm0 + 1)}-${pad(Math.min(d, lastDayOfMonth(pmY, pm0)))}`);
+    const prevMonthFull = certifiedBetween(certifications, `${pmY}-${pad(pm0 + 1)}-01`, `${pmY}-${pad(pm0 + 1)}-${pad(lastDayOfMonth(pmY, pm0))}`);
+    const mtdPrevYear = certifiedBetween(certifications, `${y - 1}-${pad(m0 + 1)}-01`, `${y - 1}-${pad(m0 + 1)}-${pad(Math.min(d, lastDayOfMonth(y - 1, m0)))}`);
+    return { y, monthName: MONTHS_ES[m0], prevMonthName: MONTHS_ES[pm0], ytd, ytdPrev, prevYearFull, mtd, mtdPrevMonth, prevMonthFull, mtdPrevYear };
+  }, [certifications]);
+
+  async function handleExportList() {
+    const header = ['Proyecto', 'Código', 'Presupuesto', 'Etapa', 'Fecha certificación', '% Certif.', 'Total Certif.', 'Estado', 'Estado de pago'];
+    const rows = projectGroups.flatMap((g) => g.items.map((c) => [
+      g.name, c.name, c.budget_name, c.stage_name || '', c.certification_date || '',
+      { v: c.percent_certif, t: 'n' as const, z: '0.00 "%"' }, { v: c.total_certif, t: 'n' as const, z: '#,##0.00 "€"' },
+      STATE_LABELS[c.state] || c.state, c.paid_state_name || '',
+    ]));
+    await downloadXlsx('Certificaciones', [header, ...rows]);
+  }
+
   const selectedProjectName = useMemo(() => {
     if (!selectedProjectId) return '—';
     return projects.find((p) => p.id === selectedProjectId)?.display_name || '—';
@@ -1304,14 +1390,59 @@ export default function CertificacionesPage() {
       )}
 
       {!openCertification && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="rounded-lg border border-gray-200 bg-white shadow-sm p-4">
+            <div className="text-xs uppercase text-gray-500">Certificado {certKpis.y} <span className="normal-case">(hasta hoy)</span></div>
+            <div className="text-2xl font-semibold text-gray-900 mt-1">{formatCurrency(certKpis.ytd)}</div>
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 items-baseline">
+              <DeltaBadge current={certKpis.ytd} previous={certKpis.ytdPrev} label={`vs ${certKpis.y - 1} a la misma fecha`} />
+            </div>
+            <div className="text-xs text-gray-500 mt-1">
+              {certKpis.y - 1} a la misma fecha: {formatCurrency(certKpis.ytdPrev)} · {certKpis.y - 1} completo: {formatCurrency(certKpis.prevYearFull)}
+            </div>
+          </div>
+          <div className="rounded-lg border border-gray-200 bg-white shadow-sm p-4">
+            <div className="text-xs uppercase text-gray-500">Certificado {certKpis.monthName} <span className="normal-case">(hasta hoy)</span></div>
+            <div className="text-2xl font-semibold text-gray-900 mt-1">{formatCurrency(certKpis.mtd)}</div>
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 items-baseline">
+              <DeltaBadge current={certKpis.mtd} previous={certKpis.mtdPrevMonth} label={`vs ${certKpis.prevMonthName} a la misma fecha`} />
+              <DeltaBadge current={certKpis.mtd} previous={certKpis.mtdPrevYear} label={`vs ${certKpis.monthName} ${certKpis.y - 1}`} />
+            </div>
+            <div className="text-xs text-gray-500 mt-1">
+              {certKpis.prevMonthName} completo: {formatCurrency(certKpis.prevMonthFull)} · {certKpis.monthName} {certKpis.y - 1} a la misma fecha: {formatCurrency(certKpis.mtdPrevYear)}
+            </div>
+          </div>
+          <p className="sm:col-span-2 text-xs text-gray-400 -mt-1">Solo certificaciones en estado Certificado, por su fecha de certificación.</p>
+        </div>
+      )}
+
+      {!openCertification && (
         <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-gray-100">
+            <span className="text-sm text-gray-500">{certifications.length} certificaciones · {projectGroups.length} proyectos</span>
+            <button
+              type="button"
+              onClick={() => setExpandedProjects(allProjectsExpanded ? new Set() : new Set(projectGroups.map((g) => g.key)))}
+              className="ml-auto px-3 py-1 rounded-full text-xs font-semibold border bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
+            >
+              {allProjectsExpanded ? 'Contraer todo' : 'Expandir todo'}
+            </button>
+            <button
+              type="button"
+              onClick={handleExportList}
+              disabled={certifications.length === 0}
+              className="px-3 py-1 rounded-full text-xs font-semibold border bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 disabled:opacity-50"
+            >
+              Excel
+            </button>
+          </div>
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 text-gray-500 text-xs uppercase">
               <tr>
-                <th className="px-4 py-2 text-left">Código</th>
-                <th className="px-4 py-2 text-left">Proyecto</th>
+                <th className="px-4 py-2 text-left">Proyecto / Código</th>
                 <th className="px-4 py-2 text-left">Presupuesto</th>
                 <th className="px-4 py-2 text-left">Etapa</th>
+                <th className="px-4 py-2 text-left">Fecha cert.</th>
                 <th className="px-4 py-2 text-right">% Certif.</th>
                 <th className="px-4 py-2 text-right">Total Certif.</th>
                 <th className="px-4 py-2 text-left">Estado</th>
@@ -1325,47 +1456,67 @@ export default function CertificacionesPage() {
                   <td colSpan={9} className="px-4 py-6 text-center text-gray-400">No hay certificaciones todavía.</td>
                 </tr>
               )}
-              {certifications.map((cert) => (
-                <tr key={cert.id} className="hover:bg-gray-50">
-                  <td className="px-4 py-2 font-medium text-gray-900">{cert.name}</td>
-                  <td className="px-4 py-2 text-gray-600">{cert.project_name}</td>
-                  <td className="px-4 py-2 text-gray-600">{cert.budget_name}</td>
-                  <td className="px-4 py-2 text-gray-600">{cert.stage_name || '—'}</td>
-                  <td className="px-4 py-2 text-right text-gray-600">{formatQty(cert.percent_certif)}%</td>
-                  <td className="px-4 py-2 text-right text-gray-900">{formatCurrency(cert.total_certif)}</td>
-                  <td className="px-4 py-2">
-                    <span className={`px-2 py-0.5 rounded-full text-xs border ${stateBadge(cert.state)}`}>
-                      {STATE_LABELS[cert.state] || cert.state}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2">
-                    {cert.paid_state_id ? (
-                      <Link
-                        href={`/dashboard/estados-pago?paidstate_id=${cert.paid_state_id}`}
-                        className="text-purple-800 text-xs font-medium hover:underline"
-                      >
-                        {cert.paid_state_name || 'Ver estado de pago'}
-                      </Link>
-                    ) : (
-                      <span className="text-gray-400 text-xs">—</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2 text-right">
-                    <button onClick={() => openLines(cert)} className="text-purple-800 text-xs font-medium hover:underline">
-                      Ver / Editar
-                    </button>
-                    {cert.state === 'draft' && (
-                      <button
-                        onClick={() => handleDeleteCertification(cert)}
-                        disabled={deletingId === cert.id}
-                        className="ml-3 text-rose-600 text-xs font-medium hover:underline disabled:opacity-50"
-                      >
-                        {deletingId === cert.id ? 'Eliminando...' : 'Eliminar'}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {projectGroups.map((g) => {
+                const open = expandedProjects.has(g.key);
+                return (
+                  <React.Fragment key={g.key}>
+                    <tr onClick={() => toggleProject(g.key)} className="cursor-pointer bg-slate-50 hover:bg-slate-100">
+                      <td colSpan={3} className="px-4 py-2 font-semibold text-gray-800">
+                        <span className="inline-block w-4 text-gray-400">{open ? '▼' : '▶'}</span>
+                        {g.name}
+                        <span className="ml-2 text-xs font-normal text-gray-500">
+                          ({g.items.length} {g.items.length === 1 ? 'certificación' : 'certificaciones'}{g.pending ? ` · ${g.pending} sin certificar` : ''})
+                        </span>
+                      </td>
+                      <td className="px-4 py-2 text-gray-500 text-xs whitespace-nowrap">{g.lastDate ? `última ${formatCertDate(g.lastDate)}` : ''}</td>
+                      <td className="px-4 py-2"></td>
+                      <td className="px-4 py-2 text-right font-semibold text-gray-900" title="Suma de las certificaciones en estado Certificado">{formatCurrency(g.certified)}</td>
+                      <td colSpan={3}></td>
+                    </tr>
+                    {open && g.items.map((cert) => (
+                    <tr key={cert.id} className="hover:bg-gray-50">
+                      <td className="py-2 pl-10 pr-4 font-medium text-gray-900">{cert.name}</td>
+                      <td className="px-4 py-2 text-gray-600">{cert.budget_name}</td>
+                      <td className="px-4 py-2 text-gray-600">{cert.stage_name || '—'}</td>
+                      <td className="px-4 py-2 text-gray-600 whitespace-nowrap">{formatCertDate(cert.certification_date)}</td>
+                      <td className="px-4 py-2 text-right text-gray-600">{formatQty(cert.percent_certif)}%</td>
+                      <td className="px-4 py-2 text-right text-gray-900">{formatCurrency(cert.total_certif)}</td>
+                      <td className="px-4 py-2">
+                        <span className={`px-2 py-0.5 rounded-full text-xs border ${stateBadge(cert.state)}`}>
+                          {STATE_LABELS[cert.state] || cert.state}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2">
+                        {cert.paid_state_id ? (
+                          <Link
+                            href={`/dashboard/estados-pago?paidstate_id=${cert.paid_state_id}`}
+                            className="text-purple-800 text-xs font-medium hover:underline"
+                          >
+                            {cert.paid_state_name || 'Ver estado de pago'}
+                          </Link>
+                        ) : (
+                          <span className="text-gray-400 text-xs">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        <button onClick={() => openLines(cert)} className="text-purple-800 text-xs font-medium hover:underline">
+                          Ver / Editar
+                        </button>
+                        {cert.state === 'draft' && (
+                          <button
+                            onClick={() => handleDeleteCertification(cert)}
+                            disabled={deletingId === cert.id}
+                            className="ml-3 text-rose-600 text-xs font-medium hover:underline disabled:opacity-50"
+                          >
+                            {deletingId === cert.id ? 'Eliminando...' : 'Eliminar'}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                    ))}
+                  </React.Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>
