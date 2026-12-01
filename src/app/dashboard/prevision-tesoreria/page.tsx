@@ -171,6 +171,15 @@ export default function PrevisionTesoreriaPage() {
     let sal = T.ini;
     const rows = mk.map((k) => { const r = months.get(k)!; const si = sal; sal += r.cobro + r.pago + r.ajuste + r.estim; return { k, ...r, si, sf: sal }; });
     const om = baseOpts(); om.scales.x.stacked = true; om.scales.y.stacked = true;
+    // Al pasar o pulsar sobre un mes, el tooltip acaba con el balance del mes (cobros + pagos + ajustes + estimación)
+    om.plugins.tooltip.callbacks.footer = (items: { dataIndex: number }[]) => {
+      const r = rows[items[0]?.dataIndex ?? -1];
+      if (!r) return '';
+      const net = r.sf - r.si;
+      return `Balance del mes: ${net > 0 ? '+' : ''}${e0(net)}`;
+    };
+    om.plugins.tooltip.footerFont = { family: num, weight: '800' };
+    om.plugins.tooltip.footerColor = C.ink;
     om.scales.y2 = { position: 'right', ticks: { color: C.muted, callback: (v: number | string) => compact(Number(v)), font: { family: num, size: 11 } }, grid: { display: false }, border: { display: false } };
     const mes = { data: { labels: mk.map(fM), datasets: [
       { type: 'line', label: 'Saldo fin de mes', data: rows.map((r) => r.sf), yAxisID: 'y2', borderColor: C.ink, backgroundColor: C.ink, pointRadius: 3, borderWidth: 2, tension: 0.25, order: 0 },
