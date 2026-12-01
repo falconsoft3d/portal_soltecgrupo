@@ -1,16 +1,17 @@
 'use client';
 
 import { CSSProperties, useEffect, useMemo, useState } from 'react';
-import { apiAccountingAnalysis, AccountingAnalysisResponse } from '@/lib/api';
+import { apiAccountingAnalysis, AccountingAnalysisResponse, AccountingPeriod } from '@/lib/api';
 import { getToken } from '@/lib/auth';
-import { afCalc, MONTH_NAMES, MONTHS_ALL, periodLabel, Series } from '@/lib/financialAnalysis';
+import { afCalc, periodLabel, Series } from '@/lib/financialAnalysis';
 import { useCompanySelection } from '../components/AccountingUi';
-import Shell, { MultiSelect } from '../components/cuadro/Shell';
+import Shell from '../components/cuadro/Shell';
 import { e0 } from '../components/cuadro/lib';
 import {
   AfDrillCtx, BalanceTab, CuentasTab, ExplotacionTab, GraficosTab, MasasTab, OriAplTab, Ratios1Tab, Ratios2Tab, ResumenTab,
   UmbralTab, ValorAnadidoTab,
 } from './sections';
+import YearMonthSelect from './YearMonthSelect';
 
 const TABS = [
   ['balance', 'Balance'], ['explotacion', 'Explotación'], ['masas', 'Masas patrimoniales'], ['resumen', 'Resumen'],
@@ -22,8 +23,7 @@ type TabKey = (typeof TABS)[number][0];
 const TAB_KEY = 'portal_af_tab_v1';
 const EMP_KEY = 'portal_af_employees_v1';
 const DRAFT_KEY = 'portal_af_include_draft_v1';
-const YEARS_KEY = 'portal_af_years_v1';
-const MONTHS_KEY = 'portal_af_months_v1';
+const PERIODS_KEY = 'portal_af_periods_v1';
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -38,31 +38,31 @@ function writeJson(key: string, value: unknown) {
 }
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** Lista de enteros guardada en sessionStorage (filtrada por `ok`), o `fallback`. */
-function readSessionList(key: string, ok: (n: number) => boolean, fallback: number[]): number[] {
+/** Ejercicios elegidos guardados en la sesión; por defecto, los 3 últimos años completos. */
+function readPeriods(): AccountingPeriod[] {
+  const current = new Date().getFullYear();
+  const fallback = [current, current - 1, current - 2].map((year) => ({ year, months: [] as number[] }));
   try {
-    const raw = typeof window !== 'undefined' ? sessionStorage.getItem(key) : null;
+    const raw = typeof window !== 'undefined' ? sessionStorage.getItem(PERIODS_KEY) : null;
     const v = raw ? JSON.parse(raw) : null;
     if (Array.isArray(v)) {
-      const list = v.map(Number).filter((n) => Number.isInteger(n) && ok(n));
-      if (list.length || v.length === 0) return [...new Set(list)].sort((a, b) => a - b);
+      const list = v
+        .filter((p) => p && Number.isInteger(p.year) && p.year >= 2000 && p.year <= current)
+        .map((p) => ({
+          year: p.year as number,
+          months: Array.isArray(p.months) ? (p.months as unknown[]).map(Number).filter((m) => Number.isInteger(m) && m >= 1 && m <= 12) : [],
+        }));
+      if (list.length) return list;
     }
   } catch { /* sin almacenamiento */ }
   return fallback;
 }
-function writeSession(key: string, value: unknown) {
-  try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* sin almacenamiento */ }
-}
 
 export default function AnalisisFinancieroPage() {
   const [selected, setSelected] = useCompanySelection();
-  // Ejercicios (uno o varios; por defecto los 3 últimos) y meses de cada ejercicio ([] = año completo).
+  // Ejercicios (uno o varios; por defecto los 3 últimos), cada uno con sus meses ([] = año completo).
   // La elección se mantiene durante la sesión (por ejemplo, al ir al detalle de apuntes y volver).
-  const [years, setYears] = useState<number[]>(() => {
-    const current = new Date().getFullYear();
-    return readSessionList(YEARS_KEY, (n) => n >= 2000 && n <= current, [current - 2, current - 1, current]);
-  });
-  const [months, setMonths] = useState<number[]>(() => readSessionList(MONTHS_KEY, (n) => n >= 1 && n <= 12, []));
+  const [periods, setPeriods] = useState<AccountingPeriod[]>(readPeriods);
   const [data, setData] = useState<AccountingAnalysisResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -79,7 +79,7 @@ export default function AnalisisFinancieroPage() {
     const token = getToken();
     if (!token) return;
     let cancelled = false;
-    apiAccountingAnalysis(token, selected, years, months, includeDraft)
+    apiAccountingAnalysis(token, selected, periods, includeDraft)
       .then((res) => {
         if (cancelled) return;
         if (res.success) { setData(res); setError(''); }
@@ -88,17 +88,12 @@ export default function AnalisisFinancieroPage() {
       .catch(() => { if (!cancelled) setError('Error de conexión.'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [selected, years, months, includeDraft]);
+  }, [selected, periods, includeDraft]);
 
   const changeCompanies = (ids: number[]) => { setLoading(true); setSelected(ids); };
-  // MultiSelect devuelve [] cuando se marcan todos o ninguno: en años equivale a «todos los disponibles»
-  const changeYears = (ids: number[]) => {
-    const next = (ids.length ? ids : data?.available_years ?? years).slice().sort((a, b) => a - b);
-    setLoading(true); setYears(next); writeSession(YEARS_KEY, next);
-  };
-  const changeMonths = (ids: number[]) => {
-    const next = ids.slice().sort((a, b) => a - b);
-    setLoading(true); setMonths(next); writeSession(MONTHS_KEY, next);
+  const changePeriods = (next: AccountingPeriod[]) => {
+    setLoading(true); setPeriods(next);
+    try { sessionStorage.setItem(PERIODS_KEY, JSON.stringify(next)); } catch { /* sin almacenamiento */ }
   };
   const toggleDraft = () => { setLoading(true); setIncludeDraft((v) => { writeJson(DRAFT_KEY, !v); return !v; }); };
 
@@ -122,7 +117,7 @@ export default function AnalisisFinancieroPage() {
 
   const r = useMemo(() => {
     if (!data?.success || !data.years || !data.values) return null;
-    return afCalc(data.years, data.days ?? data.years.map(() => 365), { ...data.values, empleados: employees }, data.months ?? MONTHS_ALL);
+    return afCalc(data.years, data.days ?? data.years.map(() => 365), { ...data.values, empleados: employees }, data.months_by_year ?? []);
   }, [data, employees]);
 
   const companies = data?.companies ?? [];
@@ -149,23 +144,9 @@ export default function AnalisisFinancieroPage() {
                 <div className="afstatus">Calculado desde la contabilidad de Odoo (cuentas del PGC){includeDraft ? ', con asientos publicados y en borrador' : ', solo con asientos publicados'}. Solo lectura.</div>
               </div>
               {data.available_years && (
-                <div className="afstatus" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <div className="afstatus" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   Años
-                  <MultiSelect
-                    options={data.available_years.map((y) => ({ id: y, label: String(y), hint: data.today?.startsWith(String(y)) ? 'en curso' : undefined }))}
-                    selected={data.available_years.every((y) => years.includes(y)) ? [] : years}
-                    onChange={changeYears}
-                    allLabel="Todos los años" unit={['año', 'años']}
-                    title="Ejercicios a comparar (uno o varios)"
-                  />
-                  Meses
-                  <MultiSelect
-                    options={MONTH_NAMES.map((name, k) => ({ id: k + 1, label: name }))}
-                    selected={months}
-                    onChange={changeMonths}
-                    allLabel="Año completo" unit={['mes', 'meses']}
-                    title="Meses de cada ejercicio (uno o varios)"
-                  />
+                  <YearMonthSelect years={data.available_years} today={data.today} value={periods} onChange={changePeriods} />
                 </div>
               )}
             </div>
@@ -187,8 +168,8 @@ export default function AnalisisFinancieroPage() {
             </div>
           </div>
 
-          {r.m.length < 12 && (
-            <div className="afbanner"><span className="sp"><b>Periodo: {periodLabel(r.m)}</b> de cada ejercicio. La explotación suma solo esos meses y el balance es el saldo al final del último mes elegido; los ratios usan los días del periodo.</span></div>
+          {r.m.some((ms) => ms.length < 12) && (
+            <div className="afbanner"><span className="sp"><b>Periodos:</b> {r.y.map((y, i) => `${y} ${periodLabel(r.m[i])}`).join(' · ')}. La explotación suma solo esos meses y el balance es el saldo al final del último mes elegido de cada año; los ratios usan los días del periodo.</span></div>
           )}
           {data.partial_last_year && (
             <div className="afbanner"><span className="sp"><b>Ejercicio en curso.</b> {r.y[r.y.length - 1]} llega hasta hoy ({r.dias[r.dias.length - 1]} días del periodo) y los ratios usan esos días.</span></div>

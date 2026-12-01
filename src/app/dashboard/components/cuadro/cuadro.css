@@ -309,3 +309,22 @@
 .cf .gauge .saber{margin-top:2px}
 .cf .rcard .rn .saber{margin-left:4px}
 .cf .kpi .head .saber{margin-left:auto}
+
+/* Selector de años con meses (análisis económico-financiero) */
+.cf .afym .cfdd-btn{background:var(--surface);color:var(--ink);border:1px solid var(--line);max-width:300px}
+.cf .afym .cfdd-btn:hover{border-color:var(--muted);background:var(--surface)}
+.cf .afym .cfdd-menu{width:310px;max-height:440px;padding-bottom:0}
+.cf .afym-row{display:flex;align-items:center}
+.cf .afym-row .cfdd-opt{flex:1;min-width:0}
+.cf .afym-exp{border:0;background:none;color:var(--muted);cursor:pointer;padding:6px 12px;font:inherit;font-size:11.5px;font-weight:700;white-space:nowrap}
+.cf .afym-exp:hover{color:var(--ink)}
+.cf .afym-months{display:grid;grid-template-columns:repeat(4,1fr);gap:2px 6px;padding:2px 12px 10px 34px}
+.cf .afym-months label{display:flex;align-items:center;gap:5px;font-size:12px;padding:3px 0;cursor:pointer}
+.cf .afym-months label.full{grid-column:1/-1;font-weight:700}
+.cf .afym-months label.future{opacity:.45}
+.cf .afym-months input{accent-color:var(--accent)}
+.cf .afym-foot{position:sticky;bottom:0;display:flex;gap:8px;justify-content:flex-end;align-items:center;padding:8px 12px;border-top:1px solid var(--line);background:var(--surface)}
+.cf .afym-foot .warn{margin-right:auto;font-size:11.5px;color:var(--neg,#c0392b)}
+.cf .afym-foot button{font:inherit;font-size:12px;font-weight:700;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:5px 12px;cursor:pointer}
+.cf .afym-foot button.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.cf .afym-foot button:disabled{opacity:.5;cursor:default}

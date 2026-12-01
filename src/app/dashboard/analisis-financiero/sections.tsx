@@ -34,21 +34,29 @@ export const AfDrillCtx = createContext<{ c: number[]; draft: boolean } | null>(
 function AfAmount({ k, i, r, label, children }: { k: string; i: number; r: AfResult; label: string; children: ReactNode }) {
   const ctx = useContext(AfDrillCtx);
   if (!ctx) return <>{children}</>;
-  const full = r.m.length === 12;
-  const l = `${label} · ${r.y[i]}${full ? '' : ` (${periodLabel(r.m)})`}`;
-  return <Drill spec={{ t: 'acct', key: k, year: r.y[i], ...(full ? {} : { m: r.m }), draft: ctx.draft, c: ctx.c, l }}>{children}</Drill>;
+  const ms = r.m[i];
+  const full = ms.length === 12;
+  const l = `${label} · ${r.y[i]}${full ? '' : ` (${periodLabel(ms)})`}`;
+  return <Drill spec={{ t: 'acct', key: k, year: r.y[i], ...(full ? {} : { m: ms }), draft: ctx.draft, c: ctx.c, l }}>{children}</Drill>;
 }
 
 /* ------------------------------------------------------------------ */
 /*  Tablas                                                              */
 /* ------------------------------------------------------------------ */
 
+/** Meses de la columna bajo el año, si no es el año completo. */
+function ColPeriod({ r, i }: { r: AfResult; i: number }) {
+  const ms = r.m[i];
+  if (!ms || ms.length === 12) return null;
+  return <><br /><small style={{ fontWeight: 600, textTransform: 'none', opacity: 0.75 }}>{periodLabel(ms)}</small></>;
+}
+
 function YearHead({ r, pc = true }: { r: AfResult; pc?: boolean }) {
   return (
     <>
       {r.y.map((y, i) => (
         <Fragment key={y}>
-          <th className="n yr">{y}</th>
+          <th className="n yr">{y}<ColPeriod r={r} i={i} /></th>
           {pc && <th className="n pc">%</th>}
           {i > 0 && <th className="n pc">Ind.</th>}
         </Fragment>
@@ -88,7 +96,7 @@ function Synth({ rows, r, name = 'Cuadro' }: { rows: [string, Series, boolean?][
     <Tbl name={name} className="tbl">
       <table className="aft">
         <thead><tr><th>Concepto</th>{r.y.map((y, i) => (
-          <Fragment key={y}><th className="n">{y}</th>{i > 0 && <><th className="n">Variación</th><th className="n">%</th></>}</Fragment>
+          <Fragment key={y}><th className="n">{y}<ColPeriod r={r} i={i} /></th>{i > 0 && <><th className="n">Variación</th><th className="n">%</th></>}</Fragment>
         ))}</tr></thead>
         <tbody>
           {rows.map(([l, a, big]) => (
@@ -534,11 +542,11 @@ export function UmbralTab({ r }: { r: AfResult }) {
   const dias = r.dias[i];
   const dayOk = fin(r.umbralDia[i]) && r.umbralDia[i] >= 0 && r.umbralDia[i] <= dias;
   // El día se cuenta desde el inicio del periodo (primer mes elegido)
-  const fecha = dayOk ? new Date(Date.UTC(r.y[i], (r.m[0] ?? 1) - 1, Math.ceil(r.umbralDia[i]))) : null;
+  const fecha = dayOk ? new Date(Date.UTC(r.y[i], (r.m[i][0] ?? 1) - 1, Math.ceil(r.umbralDia[i]))) : null;
   const seg = r.prod[i] ? ((r.prod[i] - r.umbral[i]) / r.prod[i]) * 100 : NaN;
 
   const chart = useMemo(() => {
-    const M = r.m.map((m) => MONTH_ABBR[m - 1]);
+    const M = r.m[i].map((m) => MONTH_ABBR[m - 1]);
     const nm = M.length || 12;
     const pr = r.prod[i], gf = r.gestr[i], gv = 1 - r.mc[i];
     const ing = [0, ...M.map((_, k) => (pr / nm) * (k + 1))], cost = ing.map((x) => gf + x * gv), fij = ing.map(() => gf);
@@ -573,7 +581,7 @@ export function UmbralTab({ r }: { r: AfResult }) {
       <div className="grid k4">
         <div className="kpi"><div className="lbl">Umbral de rentabilidad</div><div className="val">{afE(r.umbral[i])}</div><div className="sub">gastos fijos / margen de contribución</div></div>
         <div className="kpi"><div className="lbl">Sobre la producción</div><div className="val">{afP(r.umbralFr[i] * 100)}</div><div className="sub">producción {afE(r.prod[i])}</div></div>
-        <div className="kpi"><div className="lbl">Se alcanza el</div><div className="val" style={{ fontSize: 22 }}>{fecha ? `${fecha.getUTCDate()} de ${MS[fecha.getUTCMonth()]}` : fin(r.umbralDia[i]) && r.umbralDia[i] > dias ? 'No se alcanza' : '—'}</div><div className="sub">día {fin(r.umbralDia[i]) ? Math.ceil(r.umbralDia[i]) : '—'} {r.m.length === 12 ? 'del año' : 'del periodo'}</div></div>
+        <div className="kpi"><div className="lbl">Se alcanza el</div><div className="val" style={{ fontSize: 22 }}>{fecha ? `${fecha.getUTCDate()} de ${MS[fecha.getUTCMonth()]}` : fin(r.umbralDia[i]) && r.umbralDia[i] > dias ? 'No se alcanza' : '—'}</div><div className="sub">día {fin(r.umbralDia[i]) ? Math.ceil(r.umbralDia[i]) : '—'} {r.m[i].length === 12 ? 'del año' : 'del periodo'}</div></div>
         <div className="kpi"><div className="lbl">Margen de seguridad</div><div className={`val ${cls(seg)}`}>{afP(seg)}</div><div className="sub">cuánto podría caer la producción sin pérdidas</div></div>
       </div>
       <Legend items={[['Producción acumulada', C.cobro], ['Gastos totales', C.pago], ['Gastos fijos (estructura)', C.estim]]} />

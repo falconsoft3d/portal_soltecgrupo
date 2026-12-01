@@ -62,8 +62,9 @@ const div = (a: number, b: number) => (b && fin(a) && fin(b) ? a / b : NaN);
 
 export type AfResult = ReturnType<typeof afCalc>;
 
-/** `months`: meses del periodo (1-12) que se analizan dentro de cada ejercicio. */
-export function afCalc(years: number[], days: number[], values: AfValues, months: number[] = MONTHS_ALL) {
+/** `monthsByYear[i]`: meses (1-12) que se analizan del ejercicio years[i]; vacío = año completo. */
+export function afCalc(years: number[], days: number[], values: AfValues, monthsByYear: number[][] = []) {
+  const months = years.map((_, i) => (monthsByYear[i]?.length ? monthsByYear[i] : MONTHS_ALL));
   const g = (k: string): Series => values[k] ?? years.map(() => 0);
   const op = (f: (i: number) => number): Series => years.map((_, i) => f(i));
   const sum = (...ks: string[]) => op((i) => ks.reduce((a, k) => a + g(k)[i], 0));
