@@ -3,7 +3,7 @@
 import { CSSProperties, Fragment, ReactNode, createContext, useContext, useMemo, useState } from 'react';
 import type { AccountingUnmapped } from '@/lib/api';
 import {
-  AF_BAL_ACT, AF_BAL_PAS, AF_BIG, AF_LBL, AF_PYG, AF_TOT, AfResult, RatioRule, Triple, fin, ratioState,
+  AF_BAL_ACT, AF_BAL_PAS, AF_BIG, AF_LBL, AF_PYG, AF_TOT, AfResult, MONTH_ABBR, RatioRule, Series, fin, periodLabel, ratioState,
 } from '@/lib/financialAnalysis';
 import ChartCanvas from '../components/cuadro/ChartCanvas';
 import { Drill } from '../components/cuadro/drill';
@@ -34,7 +34,9 @@ export const AfDrillCtx = createContext<{ c: number[]; draft: boolean } | null>(
 function AfAmount({ k, i, r, label, children }: { k: string; i: number; r: AfResult; label: string; children: ReactNode }) {
   const ctx = useContext(AfDrillCtx);
   if (!ctx) return <>{children}</>;
-  return <Drill spec={{ t: 'acct', key: k, year: r.y[i], draft: ctx.draft, c: ctx.c, l: `${label} · ${r.y[i]}` }}>{children}</Drill>;
+  const full = r.m.length === 12;
+  const l = `${label} · ${r.y[i]}${full ? '' : ` (${periodLabel(r.m)})`}`;
+  return <Drill spec={{ t: 'acct', key: k, year: r.y[i], ...(full ? {} : { m: r.m }), draft: ctx.draft, c: ctx.c, l }}>{children}</Drill>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -55,19 +57,19 @@ function YearHead({ r, pc = true }: { r: AfResult; pc?: boolean }) {
   );
 }
 
-function AfRows({ view, r, base }: { view: string[]; r: AfResult; base: Triple }) {
+function AfRows({ view, r, base }: { view: string[]; r: AfResult; base: Series }) {
   return (
     <>
       {view.map((k) => {
         const tot = k[0] === '=';
         const key = tot ? k.slice(1) : k;
-        const vals = tot ? (r[key as keyof AfResult] as Triple) : r.g(key);
+        const vals = tot ? (r[key as keyof AfResult] as Series) : r.g(key);
         const lbl = tot ? AF_TOT[key] : AF_LBL[key][0];
         return (
           <tr key={k} className={`${tot ? 'tot' : ''} ${AF_BIG.has(key) ? 'big' : ''}`}>
             <td className="code">{tot ? '' : AF_LBL[key][1]}</td>
             <td className="lbl">{tot ? <b>{lbl}</b> : lbl}</td>
-            {[0, 1, 2].map((i) => (
+            {r.y.map((_, i) => (
               <Fragment key={i}>
                 <td className={`n ${cls(vals[i])}`}>{tot || !vals[i] ? afE(vals[i]) : <AfAmount k={key} i={i} r={r} label={lbl}>{afE(vals[i])}</AfAmount>}</td>
                 <td className="n pc">{base[i] ? afN2((100 * vals[i]) / base[i]) : ''}</td>
@@ -81,25 +83,30 @@ function AfRows({ view, r, base }: { view: string[]; r: AfResult; base: Triple }
   );
 }
 
-function Synth({ rows, r, name = 'Cuadro' }: { rows: [string, Triple, boolean?][]; r: AfResult; name?: string }) {
+function Synth({ rows, r, name = 'Cuadro' }: { rows: [string, Series, boolean?][]; r: AfResult; name?: string }) {
   return (
     <Tbl name={name} className="tbl">
       <table className="aft">
-        <thead><tr><th>Concepto</th><th className="n">{r.y[0]}</th><th className="n">{r.y[1]}</th><th className="n">Variación</th><th className="n">%</th><th className="n">{r.y[2]}</th><th className="n">Variación</th><th className="n">%</th></tr></thead>
+        <thead><tr><th>Concepto</th>{r.y.map((y, i) => (
+          <Fragment key={y}><th className="n">{y}</th>{i > 0 && <><th className="n">Variación</th><th className="n">%</th></>}</Fragment>
+        ))}</tr></thead>
         <tbody>
-          {rows.map(([l, a, big]) => {
-            const v1 = a[1] - a[0], v2 = a[2] - a[1];
-            const p1 = a[0] ? (v1 / Math.abs(a[0])) * 100 : NaN, p2 = a[1] ? (v2 / Math.abs(a[1])) * 100 : NaN;
-            return (
-              <tr key={l} className={big ? 'tot' : ''}>
-                <td className="lbl">{l}</td>
-                <td className={`n ${cls(a[0])}`}>{afE(a[0])}</td><td className={`n ${cls(a[1])}`}>{afE(a[1])}</td>
-                <td className={`n ${cls(v1)}`}>{afE(v1)}</td><td className="n pc">{afP(p1)}</td>
-                <td className={`n ${cls(a[2])}`}><b>{afE(a[2])}</b></td>
-                <td className={`n ${cls(v2)}`}>{afE(v2)}</td><td className="n pc">{afP(p2)}</td>
-              </tr>
-            );
-          })}
+          {rows.map(([l, a, big]) => (
+            <tr key={l} className={big ? 'tot' : ''}>
+              <td className="lbl">{l}</td>
+              {a.map((v, i) => {
+                const last = i === a.length - 1;
+                const dv = i > 0 ? v - a[i - 1] : NaN;
+                const pv = i > 0 && a[i - 1] ? (dv / Math.abs(a[i - 1])) * 100 : NaN;
+                return (
+                  <Fragment key={i}>
+                    <td className={`n ${cls(v)}`}>{last && a.length > 1 ? <b>{afE(v)}</b> : afE(v)}</td>
+                    {i > 0 && <><td className={`n ${cls(dv)}`}>{afE(dv)}</td><td className="n pc">{afP(pv)}</td></>}
+                  </Fragment>
+                );
+              })}
+            </tr>
+          ))}
         </tbody>
       </table>
     </Tbl>
@@ -113,7 +120,7 @@ function Synth({ rows, r, name = 'Cuadro' }: { rows: [string, Triple, boolean?][
 const STATE_COL: Record<string, string> = { ok: C.pos, warn: C.warn, bad: C.neg, na: C.estim };
 const STATE_TXT: Record<string, string> = { ok: 'Correcto', warn: 'Vigilar', bad: 'Riesgo' };
 
-function AfMini({ vals, years, thr, states }: { vals: Triple; years: number[]; thr: number; states: string[] }) {
+function AfMini({ vals, years, thr, states }: { vals: Series; years: number[]; thr: number; states: string[] }) {
   const W = 260, H = 70, top = 6, bot = 14;
   const nums = vals.map((v) => (fin(v) ? v : 0));
   const ext = [...nums, 0, ...(fin(thr) ? [thr] : [])];
@@ -125,7 +132,7 @@ function AfMini({ vals, years, thr, states }: { vals: Triple; years: number[]; t
     <svg viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
       <line x1={0} x2={W} y1={y(0)} y2={y(0)} stroke={C.line} />
       {nums.map((v, i) => {
-        const cx = (W / 6) * (2 * i + 1), bw = 46, y0 = y(0), y1 = y(v);
+        const cx = (W / (2 * nums.length)) * (2 * i + 1), bw = Math.min(46, (W / nums.length) * 0.6), y0 = y(0), y1 = y(v);
         return (
           <g key={i}>
             <rect x={cx - bw / 2} y={Math.min(y0, y1)} width={bw} height={Math.max(1.5, Math.abs(y1 - y0))} rx={4} fill={STATE_COL[states[i]] ?? C.estim} opacity={fin(vals[i]) ? 0.9 : 0.25} />
@@ -139,10 +146,11 @@ function AfMini({ vals, years, thr, states }: { vals: Triple; years: number[]; t
 }
 
 function Ratio({ name, formula, vals, r, fmt, rule = null, note, info }: {
-  name: string; formula: string; vals: Triple; r: AfResult; fmt: (v: number) => string; rule?: RatioRule; note?: string; info: string;
+  name: string; formula: string; vals: Series; r: AfResult; fmt: (v: number) => string; rule?: RatioRule; note?: string; info: string;
 }) {
   const st = vals.map((v) => ratioState(v, rule));
-  const last = st[2] !== 'na' ? st[2] : null;
+  const lastSt = st[st.length - 1];
+  const last = lastSt && lastSt !== 'na' ? lastSt : null;
   return (
     <div className="rcard">
       <div className="rt">
@@ -182,7 +190,7 @@ function lineCfg(r: AfResult, sets: [string, number[], string][], fmt: (v: numbe
 export function BalanceTab({ r }: { r: AfResult }) {
   return (
     <>
-      <Note>Importes calculados desde la contabilidad (saldos a 31/12, o a hoy si el ejercicio está en curso). Pulsa un importe para ver los apuntes que lo forman. Las filas en gris son totales. <b>%</b> = peso sobre el total del activo o del pasivo · <b>Ind.</b> = año / año anterior.</Note>
+      <Note>Importes calculados desde la contabilidad (saldos al final del periodo de cada ejercicio, o a hoy si está en curso). Pulsa un importe para ver los apuntes que lo forman. Las filas en gris son totales. <b>%</b> = peso sobre el total del activo o del pasivo · <b>Ind.</b> = año / año anterior.</Note>
       <div className="grid k2" style={{ alignItems: 'start' }}>
         <div className="card"><h2>Activo<SaberMas id="a_activo" /></h2><Tbl name="Activo" className="tbl"><table className="aft"><thead><tr><th /><th>Concepto</th><YearHead r={r} /></tr></thead><tbody><AfRows view={AF_BAL_ACT} r={r} base={r.D} /></tbody></table></Tbl></div>
         <div className="card"><h2>Pasivo y patrimonio neto<SaberMas id="a_pasivo" /></h2><Tbl name="Pasivo y patrimonio neto" className="tbl"><table className="aft"><thead><tr><th /><th>Concepto</th><YearHead r={r} /></tr></thead><tbody><AfRows view={AF_BAL_PAS} r={r} base={r.H} /></tbody></table></Tbl></div>
@@ -191,8 +199,8 @@ export function BalanceTab({ r }: { r: AfResult }) {
   );
 }
 
-export function ExplotacionTab({ r, employees, onEmployees }: { r: AfResult; employees: Triple; onEmployees: (i: number, v: number) => void }) {
-  const prodRows: [string, Triple, (v: number) => string][] = [
+export function ExplotacionTab({ r, employees, onEmployees }: { r: AfResult; employees: Series; onEmployees: (i: number, v: number) => void }) {
+  const prodRows: [string, Series, (v: number) => string][] = [
     ['Producción por empleado', r.prodEmp, afE], ['Coste de personal por empleado', r.costeEmp, afE],
     ['Producción por euro de sueldos', r.prodSue, afN2], ['Margen bruto por euro de sueldos', r.mbSue, afN2], ['Beneficio por euro de sueldos', r.bnSue, afN2],
   ];
@@ -208,7 +216,7 @@ export function ExplotacionTab({ r, employees, onEmployees }: { r: AfResult; emp
             <tbody>
               <tr>
                 <td className="code" /><td className="lbl">Nº de empleados</td>
-                {[0, 1, 2].map((i) => (
+                {r.y.map((_, i) => (
                   <Fragment key={i}>
                     <td className="n"><input className="afi" inputMode="numeric" value={employees[i] || ''} placeholder="0" onChange={(e) => onEmployees(i, Math.max(0, Number(e.target.value.replace(/\D/g, '')) || 0))} aria-label={`Empleados ${r.y[i]}`} /></td>
                     {i > 0 && <td className="n ix">{employees[i - 1] ? afN2(employees[i] / employees[i - 1]) : ''}</td>}
@@ -217,12 +225,12 @@ export function ExplotacionTab({ r, employees, onEmployees }: { r: AfResult; emp
               </tr>
               <tr>
                 <td className="code">{AF_LBL.ss[1]}</td><td className="lbl">{AF_LBL.ss[0]}</td>
-                {[0, 1, 2].map((i) => <Fragment key={i}><td className="n">{r.g('ss')[i] ? <AfAmount k="ss" i={i} r={r} label="Seguridad Social">{afE(r.g('ss')[i])}</AfAmount> : afE(r.g('ss')[i])}</td>{i > 0 && <td className="n ix">{r.g('ss')[i - 1] ? afN2(r.g('ss')[i] / r.g('ss')[i - 1]) : ''}</td>}</Fragment>)}
+                {r.y.map((_, i) => <Fragment key={i}><td className="n">{r.g('ss')[i] ? <AfAmount k="ss" i={i} r={r} label="Seguridad Social">{afE(r.g('ss')[i])}</AfAmount> : afE(r.g('ss')[i])}</td>{i > 0 && <td className="n ix">{r.g('ss')[i - 1] ? afN2(r.g('ss')[i] / r.g('ss')[i - 1]) : ''}</td>}</Fragment>)}
               </tr>
               {prodRows.map(([l, a, f]) => (
                 <tr key={l} className="tot">
                   <td /><td className="lbl">{l}</td>
-                  {[0, 1, 2].map((i) => <Fragment key={i}><td className="n">{f(a[i])}</td>{i > 0 && <td className="n ix">{fin(a[i]) && fin(a[i - 1]) && a[i - 1] ? afN2(a[i] / a[i - 1]) : ''}</td>}</Fragment>)}
+                  {r.y.map((_, i) => <Fragment key={i}><td className="n">{f(a[i])}</td>{i > 0 && <td className="n ix">{fin(a[i]) && fin(a[i - 1]) && a[i - 1] ? afN2(a[i] / a[i - 1]) : ''}</td>}</Fragment>)}
                 </tr>
               ))}
             </tbody>
@@ -271,7 +279,7 @@ export function MasasTab({ r }: { r: AfResult }) {
       </div>
       <div className="card">
         <h2>Fondo de maniobra por masas <small>capitales permanentes − inmovilizado</small><SaberMas id="a_fm_masas" /></h2>
-        <Synth name="Fondo de maniobra por masas" r={r} rows={[['Fondos propios', r.fp], ['Deudas a largo plazo', r.g('deuda_lp')], ['Capitales permanentes', r.capPerm, true], ['Inmovilizado', r.A.map((v) => -v) as Triple], ['Fondo de maniobra', r.fmMasas, true]]} />
+        <Synth name="Fondo de maniobra por masas" r={r} rows={[['Fondos propios', r.fp], ['Deudas a largo plazo', r.g('deuda_lp')], ['Capitales permanentes', r.capPerm, true], ['Inmovilizado', r.A.map((v) => -v) as Series], ['Fondo de maniobra', r.fmMasas, true]]} />
         <Note>Si el fondo de maniobra es positivo, los recursos a largo plazo financian todo el inmovilizado y además una parte del circulante. Es la situación sana.</Note>
       </div>
     </>
@@ -279,7 +287,7 @@ export function MasasTab({ r }: { r: AfResult }) {
 }
 
 export function ResumenTab({ r }: { r: AfResult }) {
-  const L = 2;
+  const L = r.y.length - 1;
   const deuda = useMemo(() => {
     const o = baseOpts(); o.scales.x.stacked = true; o.scales.y.stacked = true;
     return { type: 'bar', data: { labels: yl(r), datasets: [
@@ -301,7 +309,7 @@ export function ResumenTab({ r }: { r: AfResult }) {
       <div className="card">
         <h2>Fondos de maniobra<SaberMas id="a_fm" /></h2>
         <Synth name="Fondos de maniobra" r={r} rows={[['+ Activo circulante', r.ac], ['− Pasivo circulante', r.pc], ['Fondo de maniobra aparente', r.fm, true], ['Fondo de maniobra necesario', r.fmNec, true], ['Exceso (+) o déficit (−)', r.fmExc, true]]} />
-        <div className="legend" style={{ marginTop: 4 }}>Días de autonomía: {r.y.map((y, i) => <Fragment key={y}><b>{y}</b> {afD(r.diasAut[i])}{i < 2 ? ' · ' : ''}</Fragment>)}</div>
+        <div className="legend" style={{ marginTop: 4 }}>Días de autonomía: {r.y.map((y, i) => <Fragment key={y}><b>{y}</b> {afD(r.diasAut[i])}{i < r.y.length - 1 ? ' · ' : ''}</Fragment>)}</div>
       </div>
       <div className="grid k2">
         <div className="card">
@@ -331,7 +339,7 @@ export function ResumenTab({ r }: { r: AfResult }) {
 
 export function Ratios1Tab({ r }: { r: AfResult }) {
   const Y = r.y;
-  const inc: [string, Triple, Triple][] = [['Rotación de existencias', r.pAlm, r.incStock], ['Plazo de cobro', r.pCob, r.incCobro], ['Plazo de pago', r.pPag, r.incPago]];
+  const inc: [string, Series, Series][] = [['Rotación de existencias', r.pAlm, r.incStock], ['Plazo de cobro', r.pCob, r.incCobro], ['Plazo de pago', r.pPag, r.incPago]];
   return (
     <>
       <div className="rsec">Plazos</div>
@@ -354,12 +362,12 @@ export function Ratios1Tab({ r }: { r: AfResult }) {
         <h2>Incidencias en tesorería <small>cuánto dinero liberan (+) o consumen (−) los cambios de plazos</small><SaberMas id="r_incid" /></h2>
         <Tbl name="Incidencias en tesorería" className="tbl">
           <table className="aft">
-            <thead><tr><th>Por</th><th className="n">{Y[0]}</th><th className="n">{Y[1]}</th><th className="n">Pérd./gan. tesorería</th><th className="n">{Y[2]}</th><th className="n">Pérd./gan. tesorería</th></tr></thead>
+            <thead><tr><th>Por</th>{Y.map((y, i) => <Fragment key={y}><th className="n">{y}</th>{i > 0 && <th className="n">Pérd./gan. tesorería</th>}</Fragment>)}</tr></thead>
             <tbody>
               {inc.map(([l, d, x]) => (
-                <tr key={l}><td className="lbl">{l}</td><td className="n">{afD(d[0])}</td><td className="n">{afD(d[1])}</td><td className={`n ${cls(x[1])}`}>{afE(x[1])}</td><td className="n">{afD(d[2])}</td><td className={`n ${cls(x[2])}`}>{afE(x[2])}</td></tr>
+                <tr key={l}><td className="lbl">{l}</td>{Y.map((_, i) => <Fragment key={i}><td className="n">{afD(d[i])}</td>{i > 0 && <td className={`n ${cls(x[i])}`}>{afE(x[i])}</td>}</Fragment>)}</tr>
               ))}
-              <tr className="tot"><td className="lbl">Suma</td><td /><td /><td className={`n ${cls(r.incTot[1])}`}>{afE(r.incTot[1])}</td><td /><td className={`n ${cls(r.incTot[2])}`}>{afE(r.incTot[2])}</td></tr>
+              <tr className="tot"><td className="lbl">Suma</td>{Y.map((_, i) => <Fragment key={i}><td />{i > 0 && <td className={`n ${cls(r.incTot[i])}`}>{afE(r.incTot[i])}</td>}</Fragment>)}</tr>
             </tbody>
           </table>
         </Tbl>
@@ -396,8 +404,12 @@ export function Ratios2Tab({ r }: { r: AfResult }) {
 }
 
 export function OriAplTab({ r }: { r: AfResult }) {
-  const [f, setF] = useState(0);
-  const [to, setTo] = useState(2);
+  const n = r.y.length;
+  const [fSel, setF] = useState(0);
+  const [toSel, setTo] = useState(n - 1);
+  // Si cambian los años elegidos, los índices se ajustan a las columnas que haya
+  const f = Math.min(fSel, n - 1);
+  const to = Math.min(toSel, n - 1);
   type K = 'inm' | 'exi' | 'rea' | 'dis' | 'fp' | 'dlp' | 'dcp';
   const items = (i: number): Record<K, number> => ({
     inm: r.A[i], exi: r.B[i], rea: r.C[i] - r.g('inv_grupo')[i] - r.g('disp')[i], dis: r.g('disp')[i] + r.g('inv_grupo')[i],
@@ -459,16 +471,16 @@ export function OriAplTab({ r }: { r: AfResult }) {
 }
 
 export function ValorAnadidoTab({ r }: { r: AfResult }) {
-  const parts: [string, Triple, string][] = [
+  const parts: [string, Series, string][] = [
     ['Al personal', r.vaPers, C.cS], ['A las administraciones', r.vaAdm, C.ajuste], ['A los bancos', r.vaBanc, C.pago],
     ['A terceros (seguros, profesionales, alquileres)', r.vaTerc, C.estim], ['A la empresa (amortizaciones y provisiones)', r.vaEmp, C.cG], ['A la propiedad (resultado)', r.vaProp, C.cobro],
   ];
-  const amort = r.vaEmp.map((v, i) => v + r.g('otros_ing')[i] + r.g('ben_ext')[i] - r.g('perd_ext')[i]) as Triple;
-  const detail: [string, Triple, boolean?][] = [
+  const amort = r.vaEmp.map((v, i) => v + r.g('otros_ing')[i] + r.g('ben_ext')[i] - r.g('perd_ext')[i]) as Series;
+  const detail: [string, Series, boolean?][] = [
     ['Gastos de personal (sin Seguridad Social)', r.vaPers, true], ['Tasas y tributos', r.g('tributos')], ['Impuesto sobre sociedades', r.g('is')], ['Seguridad Social', r.g('ss')], ['A las administraciones', r.vaAdm, true],
     ['Gastos financieros', r.g('gfin')], ['Servicios bancarios', r.g('serv_banc')], ['A los bancos', r.vaBanc, true],
     ['Primas de seguro', r.g('primas')], ['Servicios profesionales', r.g('serv_prof')], ['Arrendamientos y cánones', r.g('arrend')], ['A terceros', r.vaTerc, true],
-    ['Amortizaciones, provisiones y excesos', amort], ['− Otros ingresos y beneficios extraordinarios', r.g('otros_ing').map((v, i) => -(v + r.g('ben_ext')[i])) as Triple], ['+ Pérdidas extraordinarias', r.g('perd_ext')], ['A la empresa', r.vaEmp, true],
+    ['Amortizaciones, provisiones y excesos', amort], ['− Otros ingresos y beneficios extraordinarios', r.g('otros_ing').map((v, i) => -(v + r.g('ben_ext')[i])) as Series], ['+ Pérdidas extraordinarias', r.g('perd_ext')], ['A la empresa', r.vaEmp, true],
     ['A la propiedad (resultado neto)', r.vaProp, true],
   ];
   return (
@@ -517,27 +529,30 @@ export function ValorAnadidoTab({ r }: { r: AfResult }) {
 const MS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 export function UmbralTab({ r }: { r: AfResult }) {
-  const [i, setI] = useState(2);
+  const [iSel, setI] = useState(r.y.length - 1);
+  const i = Math.min(iSel, r.y.length - 1);
   const dias = r.dias[i];
   const dayOk = fin(r.umbralDia[i]) && r.umbralDia[i] >= 0 && r.umbralDia[i] <= dias;
-  const fecha = dayOk ? new Date(Date.UTC(r.y[i], 0, Math.ceil(r.umbralDia[i]))) : null;
+  // El día se cuenta desde el inicio del periodo (primer mes elegido)
+  const fecha = dayOk ? new Date(Date.UTC(r.y[i], (r.m[0] ?? 1) - 1, Math.ceil(r.umbralDia[i]))) : null;
   const seg = r.prod[i] ? ((r.prod[i] - r.umbral[i]) / r.prod[i]) * 100 : NaN;
 
   const chart = useMemo(() => {
-    const M = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    const M = r.m.map((m) => MONTH_ABBR[m - 1]);
+    const nm = M.length || 12;
     const pr = r.prod[i], gf = r.gestr[i], gv = 1 - r.mc[i];
-    const ing = [0, ...M.map((_, k) => (pr / 12) * (k + 1))], cost = ing.map((x) => gf + x * gv), fij = ing.map(() => gf);
+    const ing = [0, ...M.map((_, k) => (pr / nm) * (k + 1))], cost = ing.map((x) => gf + x * gv), fij = ing.map(() => gf);
     const o = baseOpts(); o.interaction = { mode: 'index', intersect: false };
-    const um = r.umbralFr[i] * 12;
+    const um = r.umbralFr[i] * nm;
     const { ui } = fonts();
     const mark = {
       id: 'umb',
       afterDraw(c: { scales: Record<string, { getPixelForValue: (v: number) => number }>; ctx: CanvasRenderingContext2D; chartArea: { top: number; bottom: number; right: number } }) {
-        if (!fin(um) || um < 0 || um > 12) return;
+        if (!fin(um) || um < 0 || um > nm) return;
         const x = c.scales.x, y = c.scales.y, g = c.ctx;
-        const px = x.getPixelForValue(0) + ((x.getPixelForValue(12) - x.getPixelForValue(0)) * um) / 12;
+        const px = x.getPixelForValue(0) + ((x.getPixelForValue(nm) - x.getPixelForValue(0)) * um) / nm;
         g.save(); g.strokeStyle = C.ink; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(px, c.chartArea.top); g.lineTo(px, c.chartArea.bottom); g.stroke(); g.setLineDash([]);
-        g.fillStyle = C.ink; g.beginPath(); g.arc(px, y.getPixelForValue(gf + ((pr * um) / 12) * gv), 6, 0, Math.PI * 2); g.fill();
+        g.fillStyle = C.ink; g.beginPath(); g.arc(px, y.getPixelForValue(gf + ((pr * um) / nm) * gv), 6, 0, Math.PI * 2); g.fill();
         g.font = `800 11px ${ui}`; g.textAlign = px > c.chartArea.right - 90 ? 'right' : 'left'; g.fillText(` Umbral ${compact(r.umbral[i])} `, px, c.chartArea.top + 12);
         g.restore();
       },
@@ -558,7 +573,7 @@ export function UmbralTab({ r }: { r: AfResult }) {
       <div className="grid k4">
         <div className="kpi"><div className="lbl">Umbral de rentabilidad</div><div className="val">{afE(r.umbral[i])}</div><div className="sub">gastos fijos / margen de contribución</div></div>
         <div className="kpi"><div className="lbl">Sobre la producción</div><div className="val">{afP(r.umbralFr[i] * 100)}</div><div className="sub">producción {afE(r.prod[i])}</div></div>
-        <div className="kpi"><div className="lbl">Se alcanza el</div><div className="val" style={{ fontSize: 22 }}>{fecha ? `${fecha.getUTCDate()} de ${MS[fecha.getUTCMonth()]}` : fin(r.umbralDia[i]) && r.umbralDia[i] > dias ? 'No se alcanza' : '—'}</div><div className="sub">día {fin(r.umbralDia[i]) ? Math.ceil(r.umbralDia[i]) : '—'} del año</div></div>
+        <div className="kpi"><div className="lbl">Se alcanza el</div><div className="val" style={{ fontSize: 22 }}>{fecha ? `${fecha.getUTCDate()} de ${MS[fecha.getUTCMonth()]}` : fin(r.umbralDia[i]) && r.umbralDia[i] > dias ? 'No se alcanza' : '—'}</div><div className="sub">día {fin(r.umbralDia[i]) ? Math.ceil(r.umbralDia[i]) : '—'} {r.m.length === 12 ? 'del año' : 'del periodo'}</div></div>
         <div className="kpi"><div className="lbl">Margen de seguridad</div><div className={`val ${cls(seg)}`}>{afP(seg)}</div><div className="sub">cuánto podría caer la producción sin pérdidas</div></div>
       </div>
       <Legend items={[['Producción acumulada', C.cobro], ['Gastos totales', C.pago], ['Gastos fijos (estructura)', C.estim]]} />
@@ -608,7 +623,7 @@ export function CuentasTab({ r, unmapped }: { r: AfResult; unmapped: AccountingU
           <table className="aft">
             <thead><tr><th>Comprobación</th>{r.y.map((y) => <th key={y} className="n">{y}</th>)}</tr></thead>
             <tbody>
-              {([['Activo − pasivo', r.chkBal], ['Resultado del balance − resultado neto de explotación', r.chkRes]] as [string, Triple][]).map(([l, a]) => (
+              {([['Activo − pasivo', r.chkBal], ['Resultado del balance − resultado neto de explotación', r.chkRes]] as [string, Series][]).map(([l, a]) => (
                 <tr key={l}><td className="lbl">{l}</td>{a.map((v, i) => <td key={i} className={`n ${Math.abs(v) > 1 ? 'neg' : 'pos'}`}>{Math.abs(v) > 1 ? afE(v) : 'Cuadra'}</td>)}</tr>
               ))}
             </tbody>

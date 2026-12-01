@@ -242,14 +242,14 @@ export const INFO: Record<string, Ficha> = {
   a_activo: {
     t: 'Balance · Activo',
     que: 'Lo que tienen las compañías a fin de cada ejercicio, agrupado como en la plantilla.',
-    calc: `Saldos acumulados (debe − haber) a 31/12 de cada año (o a hoy si está en curso) de las cuentas de los grupos 1 a 5:\n• Inmovilizado: 20 intangible, 21 y 23 material, 22 inversiones inmobiliarias, 24–26 y 474 inversiones financieras a largo, 28 y 29 amortizaciones y deterioros (en negativo).\n• Existencias: 30–32 y 39, 33–34 en curso, 35–36 terminados, 407 anticipos a proveedores.\n• Realizable y disponible: 43, 490 y 493 clientes; 473 y 4709 activos por impuesto; 460 y 470–472 otros créditos; 44, 480, 544, 55, 565 y 566 deudores varios; 54 y 59 inversiones a corto; 57 disponible; 53 empresas del grupo.\n${PGC_NOTA}`,
+    calc: `Saldos acumulados (debe − haber) a 31/12 de cada año, o al final del último mes elegido (o a hoy si está en curso) de las cuentas de los grupos 1 a 5:\n• Inmovilizado: 20 intangible, 21 y 23 material, 22 inversiones inmobiliarias, 24–26 y 474 inversiones financieras a largo, 28 y 29 amortizaciones y deterioros (en negativo).\n• Existencias: 30–32 y 39, 33–34 en curso, 35–36 terminados, 407 anticipos a proveedores.\n• Realizable y disponible: 43, 490 y 493 clientes; 473 y 4709 activos por impuesto; 460 y 470–472 otros créditos; 44, 480, 544, 55, 565 y 566 deudores varios; 54 y 59 inversiones a corto; 57 disponible; 53 empresas del grupo.\n${PGC_NOTA}`,
     leer: '% = peso de cada partida sobre el total del activo. Ind. = año / año anterior (1,10 = ha crecido un 10 %). Pulsa un importe para ver sus apuntes.',
     ojo: 'Las cuentas que no encajan en ninguna partida se suman a «deudores varios» (si tienen saldo deudor) u «otras deudas» (acreedor) y se listan en «Cuentas y cuadre».',
   },
   a_pasivo: {
     t: 'Balance · Pasivo y patrimonio neto',
     que: 'Cómo se financian las compañías: fondos propios y deudas a largo y a corto plazo.',
-    calc: `Saldos acumulados a 31/12 (en positivo los acreedores):\n• Capital y reservas: 10, 11, 12, 19 y 557, más los resultados de años anteriores que no se hayan regularizado.\n• Resultado del ejercicio: el de la cuenta de explotación del año.\n• Subvenciones: 13. Otros fondos propios: 118. Provisiones para riesgos: 14.\n• Deuda a largo: 15–18 y 479.\n• Deuda a corto: 41 acreedores, 40 proveedores, 465, 466 y 475–477 deudas fiscales y sociales, 438, 485, 50–52 y 56 otras deudas, 499 y 529 provisiones, 520 y 527 bancos, 551–553 y 556 socios.\n${PGC_NOTA}`,
+    calc: `Saldos acumulados a 31/12, o al final del último mes elegido (en positivo los acreedores):\n• Capital y reservas: 10, 11, 12, 19 y 557, más los resultados de años anteriores que no se hayan regularizado.\n• Resultado del ejercicio: el de la cuenta de explotación del año.\n• Subvenciones: 13. Otros fondos propios: 118. Provisiones para riesgos: 14.\n• Deuda a largo: 15–18 y 479.\n• Deuda a corto: 41 acreedores, 40 proveedores, 465, 466 y 475–477 deudas fiscales y sociales, 438, 485, 50–52 y 56 otras deudas, 499 y 529 provisiones, 520 y 527 bancos, 551–553 y 556 socios.\n${PGC_NOTA}`,
     leer: 'H · Total pasivo debe ser igual a D · Total activo (lo indica la comprobación verde de arriba).',
   },
   a_explotacion: {
@@ -343,7 +343,7 @@ export const INFO: Record<string, Ficha> = {
   },
   a_graficos: {
     t: 'Gráficos del análisis',
-    que: 'La evolución de los 3 ejercicios en seis gráficos.',
+    que: 'La evolución de los ejercicios elegidos en seis gráficos.',
     calc: '• Activo y deuda: total activo, deuda a largo y a corto (miles de €).\n• Realizable + disponible frente a deuda a corto.\n• Cifra de negocio, clientes y deuda a corto.\n• Índices de evolución: cada magnitud dividida por su valor del primer año (1 = igual).\n• Producción y gastos: producción, compras, gastos de estructura y de funcionamiento, y resultado ordinario.\n• Peso sobre la producción: compras, gastos y resultado en %.',
     leer: 'Útiles para ver tendencias: si la deuda crece más rápido que la cifra de negocio, o si los gastos ganan peso sobre la producción.',
   },

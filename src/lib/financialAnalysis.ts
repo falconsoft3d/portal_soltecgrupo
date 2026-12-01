@@ -2,11 +2,12 @@
  * Análisis económico-financiero: mismas fórmulas que la plantilla
  * "Análisis económico financiero master.xls" (hojas Balance, Masas, Explotación,
  * Resumen, Ratios 1 y 2, Origen y aplicación, Valor añadido y Umbral).
- * Los valores de partida (3 ejercicios) los calcula Odoo a partir de las cuentas del PGC.
+ * Los valores de partida (uno por ejercicio elegido) los calcula Odoo a partir de las cuentas del PGC.
  */
 
-export type Triple = [number, number, number];
-export type AfValues = Record<string, Triple>;
+/** Un valor por ejercicio (columna) del análisis. */
+export type Series = number[];
+export type AfValues = Record<string, Series>;
 
 export const AF_LBL: Record<string, [string, string]> = {
   inm_int: ['Inmovilizado intangible', '20'], inm_mat: ['Inmovilizado material', '21, 23'], inv_inmo: ['Inversiones inmobiliarias', '22'],
@@ -40,14 +41,31 @@ export const AF_BAL_ACT = ['inm_int', 'inm_mat', 'inv_inmo', 'inv_fin_lp', 'amor
 export const AF_BAL_PAS = ['cap_res', 'resultado', 'subv', '=E', 'otros_fp', 'prov_riesgos', 'deuda_lp', '=F', 'acreedores', 'proveedores', 'fiscales', 'otras_deudas', 'prov_cp', 'bancos_cp', 'socios', '=G', '=H'];
 export const AF_PYG = ['cn', 'var_st', 'subcontratas', '=prod', 'compras', '=mb', 'suministros', 'reparaciones', 'transportes', 'diversos', '=gfunc', '=va', 'primas', 'personal', 'serv_banc', 'serv_prof', 'tributos', 'arrend', 'amort_dot', 'prov_dot', 'excesos', '=gestr', '=rexp', 'gfin', '=rao', 'otros_ing', 'ben_ext', 'perd_ext', 'is', '=rn', '=dot', '=cf'];
 
+export const MONTHS_ALL = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+export const MONTH_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+export const MONTH_ABBR = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+/** Texto corto del periodo: «año completo», «ene–mar», «ene, mar, jun»… */
+export function periodLabel(months: number[]): string {
+  if (!months.length || months.length === 12) return 'año completo';
+  const runs: [number, number][] = [];
+  for (const m of months) {
+    const last = runs[runs.length - 1];
+    if (last && last[1] + 1 === m) last[1] = m;
+    else runs.push([m, m]);
+  }
+  return runs.map(([a, b]) => (a === b ? MONTH_ABBR[a - 1] : `${MONTH_ABBR[a - 1]}–${MONTH_ABBR[b - 1]}`)).join(', ');
+}
+
 export const fin = (v: number) => typeof v === 'number' && Number.isFinite(v);
 const div = (a: number, b: number) => (b && fin(a) && fin(b) ? a / b : NaN);
 
 export type AfResult = ReturnType<typeof afCalc>;
 
-export function afCalc(years: number[], days: number[], values: AfValues) {
-  const g = (k: string): Triple => values[k] ?? [0, 0, 0];
-  const op = (f: (i: number) => number): Triple => [f(0), f(1), f(2)];
+/** `months`: meses del periodo (1-12) que se analizan dentro de cada ejercicio. */
+export function afCalc(years: number[], days: number[], values: AfValues, months: number[] = MONTHS_ALL) {
+  const g = (k: string): Series => values[k] ?? years.map(() => 0);
+  const op = (f: (i: number) => number): Series => years.map((_, i) => f(i));
   const sum = (...ks: string[]) => op((i) => ks.reduce((a, k) => a + g(k)[i], 0));
   const dias = op((i) => days[i] || 365);
 
@@ -138,7 +156,7 @@ export function afCalc(years: number[], days: number[], values: AfValues) {
   const umbralDia = op((i) => dias[i] * umbralFr[i]);
 
   return {
-    y: years, dias, g,
+    y: years, m: months, dias, g,
     A, B, C, D, E, F, G, H, prod, mb, gfunc, va, gestr, rexp, rao, rn, dot, cf, chkBal, chkRes,
     fp, capPerm, fmMasas, ac, pc, fm, deudaTot, deudaBanc, activoReal, provAcr, gtosGen, gtosDia,
     pAlm, pCob, pPag, mad, liq, liqInm, tes, gar, coste, cobInt, incStock, incCobro, incPago, incTot,

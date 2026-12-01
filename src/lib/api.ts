@@ -1364,22 +1364,24 @@ export interface AccountingAnalysisResponse extends ApiResponse {
   years?: number[];
   days?: number[];
   partial_last_year?: boolean;
-  values?: Record<string, [number, number, number]>;
+  months?: number[];
+  values?: Record<string, number[]>;
   unmapped?: AccountingUnmapped[];
   employees_now?: number;
   include_draft?: boolean;
   available_years?: number[];
 }
 
-export const apiAccountingAnalysis = (token: string, company_ids: number[] = [], end_year?: number, include_draft = true): Promise<AccountingAnalysisResponse> =>
-  post('/api/accounting/analysis', { company_ids, end_year, include_draft }, token) as Promise<AccountingAnalysisResponse>;
+/** `years`: ejercicios a comparar (vacío = los 3 últimos); `months`: meses de cada ejercicio (vacío = año completo). */
+export const apiAccountingAnalysis = (token: string, company_ids: number[] = [], years: number[] = [], months: number[] = [], include_draft = true): Promise<AccountingAnalysisResponse> =>
+  post('/api/accounting/analysis', { company_ids, years, months, include_draft }, token) as Promise<AccountingAnalysisResponse>;
 
 /** Descripción de un importe a desglosar en apuntes (la interpreta Odoo). */
 export type AccountingDrillSpec =
   | { t: 'debt'; side: 'customers' | 'suppliers'; overdue?: boolean; partner?: number; c?: number[]; l?: string }
   | { t: 'treasury'; j?: number[]; c?: number[]; l?: string }
   | { t: 'pay'; dir: 'in' | 'out'; month?: string; partner?: number; c?: number[]; l?: string }
-  | { t: 'acct'; key: string; year: number; draft?: boolean; c?: number[]; l?: string }
+  | { t: 'acct'; key: string; year: number; m?: number[]; draft?: boolean; c?: number[]; l?: string }
   | { t: 'free'; from?: string; to?: string; account?: string; journal?: number; partner?: string; text?: string; draft?: boolean; c?: number[]; l?: string };
 
 export interface AccountingMoveLine {
