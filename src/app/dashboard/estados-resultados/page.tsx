@@ -1074,7 +1074,9 @@ export default function EstadosResultadosPage() {
       onClick={() => !isLoadingDetail && editingTitleId !== table.id && confirmDeleteId !== table.id && handleViewDetail(table.id)}
       className={`hover:bg-brand-50 transition-colors ${isLoadingDetail || editingTitleId === table.id || confirmDeleteId === table.id ? 'opacity-100' : 'cursor-pointer'}`}
     >
-      <td className="px-4 py-3 text-gray-700">{table.created_by || '—'}</td>
+      <td className="px-4 py-3 text-gray-700 text-xs max-w-60">
+        {table.managers.length > 0 ? table.managers.map((m) => m.name).join(', ') : '—'}
+      </td>
       <td className="px-4 py-3 font-mono font-medium text-gray-700">{table.name}</td>
       <td className="px-4 py-3 text-gray-800 max-w-55" onClick={(e) => e.stopPropagation()}>
         {editingTitleId === table.id ? (
@@ -1318,7 +1320,7 @@ export default function EstadosResultadosPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-100 bg-gray-50 text-gray-500 text-xs uppercase tracking-wide">
-                  <th className="px-4 py-3 text-left font-medium">Contacto</th>
+                  <th className="px-4 py-3 text-left font-medium">Responsables</th>
                   <th className="px-4 py-3 text-left font-medium">Código</th>
                   <th className="px-4 py-3 text-left font-medium">Título</th>
                   <th className="px-4 py-3 text-left font-medium">Desde</th>

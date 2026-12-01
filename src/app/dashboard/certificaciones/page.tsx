@@ -9,6 +9,7 @@ import {
   apiCertifyCertification,
   apiCreateCertification,
   apiDeleteCertification,
+  apiLoadCertification,
   apiProjectBudgets,
   apiProjects,
   apiResetDraftCertification,
@@ -415,9 +416,11 @@ export default function CertificacionesPage() {
   const [isValidating, setIsValidating] = useState(false);
   const [isCertifying, setIsCertifying] = useState(false);
   const [isResettingDraft, setIsResettingDraft] = useState(false);
+  const [isLoadingCertLines, setIsLoadingCertLines] = useState(false);
   const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set());
   const [onlyHoursAct, setOnlyHoursAct] = useState(false);
   const [hideTheory, setHideTheory] = useState(false);
+  const [showLabor, setShowLabor] = useState(true);
   const [visibleBlocks, setVisibleBlocks] = useState<Record<ColumnBlock, boolean>>({ ant: true, ori: true, act: true });
   const anyBlockHidden = !visibleBlocks.ant || !visibleBlocks.ori || !visibleBlocks.act;
   const nameWrapClass = anyBlockHidden ? 'whitespace-nowrap' : 'whitespace-normal';
@@ -776,6 +779,7 @@ export default function CertificacionesPage() {
                   defaultValue={line.quantity_to_cert_o}
                   disabled={savingLineId === line.id || !openCertification || !['draft', 'loaded'].includes(openCertification.state)}
                   onBlur={(e) => {
+                    if (e.target.value.trim() === '') e.target.value = '0';
                     if (e.target.value !== String(line.quantity_to_cert_o)) {
                       handleSaveQuantity(line, 'quantity_to_cert_o', e.target.value);
                     }
@@ -806,6 +810,7 @@ export default function CertificacionesPage() {
                   defaultValue={line.quantity_to_cert}
                   disabled={savingLineId === line.id || !openCertification || !['draft', 'loaded'].includes(openCertification.state)}
                   onBlur={(e) => {
+                    if (e.target.value.trim() === '') e.target.value = '0';
                     if (e.target.value !== String(line.quantity_to_cert)) {
                       handleSaveQuantity(line, 'quantity_to_cert', e.target.value);
                     }
@@ -819,7 +824,7 @@ export default function CertificacionesPage() {
               </>
               )}
             </tr>
-            {line.labor_resources.map((labor) => (
+            {showLabor && line.labor_resources.map((labor) => (
               <tr key={`labor-${labor.id}`} className="bg-sky-50/60">
                 <td className={`py-1.5 text-xs text-sky-800 ${nameWrapClass}`} style={{ paddingLeft: indent + 36, paddingRight: 12 }}>
                   ↳ {labor.name}
@@ -1113,6 +1118,31 @@ export default function CertificacionesPage() {
     }
   }
 
+  async function handleLoadCertification() {
+    if (!openCertification) return;
+    if (!window.confirm('¿Cargar las partidas? Se volverán a generar las líneas desde el presupuesto y se perderán las cantidades introducidas.')) {
+      return;
+    }
+    const token = getToken();
+    if (!token) return;
+
+    setIsLoadingCertLines(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await apiLoadCertification(token, openCertification.id);
+      if (!res.success || !res.certification) {
+        setError(errorToText(res.error, 'No se pudieron cargar las partidas.'));
+        return;
+      }
+      await openLines(res.certification);
+      await loadCertifications();
+      setSuccess('Partidas cargadas correctamente.');
+    } finally {
+      setIsLoadingCertLines(false);
+    }
+  }
+
   async function handleResetDraft() {
     if (!openCertification) return;
     if (!window.confirm('¿Volver esta certificación a Borrador? Podrás editar las cantidades de nuevo.')) {
@@ -1363,6 +1393,7 @@ export default function CertificacionesPage() {
                   defaultValue={openCertification.total_fit}
                   disabled={isSavingAdjustment || !['draft', 'loaded', 'ready'].includes(openCertification.state)}
                   onBlur={(e) => {
+                    if (e.target.value.trim() === '') e.target.value = '0';
                     if (e.target.value !== String(openCertification.total_fit)) {
                       handleSaveAdjustment(e.target.value);
                     }
@@ -1418,6 +1449,19 @@ export default function CertificacionesPage() {
                 }`}
               >
                 {hideTheory ? '✓ ' : ''}Planificación
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLabor((v) => !v)}
+                aria-pressed={showLabor}
+                className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                  showLabor
+                    ? 'bg-sky-100 text-sky-800 border-sky-300 hover:bg-sky-200'
+                    : 'bg-white text-gray-400 border-gray-300 line-through hover:bg-gray-50'
+                }`}
+                title="Mostrar u ocultar las líneas de mano de obra"
+              >
+                Mano de obra
               </button>
               <div className="flex items-center gap-1 rounded-full border border-gray-300 bg-white px-1 py-0.5" title="Mostrar u ocultar bloques de columnas">
                 <span className="pl-1.5 pr-0.5 text-xs text-gray-500">Columnas:</span>
@@ -1596,6 +1640,15 @@ export default function CertificacionesPage() {
                 className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
               >
                 {isResettingDraft ? 'Volviendo a borrador...' : 'Volver a Borrador'}
+              </button>
+            )}
+            {openCertification.state === 'draft' && (
+              <button
+                onClick={handleLoadCertification}
+                disabled={isLoadingCertLines}
+                className="px-4 py-2 rounded-md border border-sky-700 text-sky-700 text-sm font-medium hover:bg-sky-50 disabled:opacity-50"
+              >
+                {isLoadingCertLines ? 'Cargando...' : 'Cargar'}
               </button>
             )}
             {['draft', 'loaded'].includes(openCertification.state) && (

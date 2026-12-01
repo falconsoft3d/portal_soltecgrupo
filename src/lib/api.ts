@@ -635,6 +635,12 @@ export const apiResetDraftCertification = async (
 ): Promise<CertificationResponse> =>
   post('/api/certifications/reset-draft', { certification_id }, token) as Promise<CertificationResponse>;
 
+export const apiLoadCertification = async (
+  token: string,
+  certification_id: number,
+): Promise<CertificationResponse> =>
+  post('/api/certifications/load', { certification_id }, token) as Promise<CertificationResponse>;
+
 export const apiCertifyCertification = async (
   token: string,
   certification_id: number,
@@ -1165,9 +1171,19 @@ export interface BudgetEditorInfo {
   total_margin: number;
 }
 
+export interface BudgetStageItem {
+  id: number;
+  name: string;
+  code: string;
+  date_start: string | false;
+  date_stop: string | false;
+  state: string;
+}
+
 export interface BudgetEditorResponse extends ApiResponse {
   budget?: BudgetEditorInfo;
   nodes?: BudgetNode[];
+  stages?: BudgetStageItem[];
   created_id?: number;
 }
 

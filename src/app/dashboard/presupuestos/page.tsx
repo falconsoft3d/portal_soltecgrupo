@@ -16,6 +16,7 @@ import {
   BudgetNode,
   BudgetNodeValues,
   PortalProject,
+  type BudgetStageItem,
 } from '@/lib/api';
 import { getToken } from '@/lib/auth';
 import { readSavedFilter, saveFilter } from '@/lib/savedFilter';
@@ -196,6 +197,100 @@ function IconButton({ title, onClick, disabled, children, danger }: {
 //  Página                                                             //
 // ------------------------------------------------------------------ //
 
+const STAGE_STATE_LABELS: Record<string, string> = {
+  draft: 'Pendiente',
+  process: 'Actual',
+  approved: 'Aprobado',
+  cancel: 'Cancelado',
+};
+
+function stageBadgeClass(state: string): string {
+  if (state === 'approved') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (state === 'process') return 'bg-sky-100 text-sky-800 border-sky-300';
+  if (state === 'cancel') return 'bg-rose-50 text-rose-700 border-rose-200';
+  return 'bg-gray-50 text-gray-600 border-gray-200';
+}
+
+function formatStageDate(value: string | false): string {
+  if (!value) return '—';
+  const [y, m, d] = value.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+/** Desplegable de solo lectura con las etapas del presupuesto (como la lista de Odoo). */
+function StagesDropdown({ stages }: { stages: BudgetStageItem[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onDown(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false);
+    }
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const current = stages.find((st) => st.state === 'process');
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        disabled={stages.length === 0}
+        title={stages.length === 0 ? 'Este presupuesto no tiene etapas' : 'Ver etapas del presupuesto'}
+        className="flex items-center gap-2 rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+      >
+        Etapas
+        {current && (
+          <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${stageBadgeClass('process')}`}>
+            {current.name}
+          </span>
+        )}
+        <span className="text-xs text-slate-400">{open ? '▲' : '▼'}</span>
+      </button>
+      {open && (
+        <div className="absolute left-0 z-30 mt-1 w-[min(36rem,calc(100vw-2rem))] max-h-96 overflow-auto rounded-xl border border-slate-200 bg-white shadow-lg">
+          <table className="min-w-full text-sm">
+            <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-3 py-2 text-left font-medium">Nombre</th>
+                <th className="px-3 py-2 text-left font-medium">Código</th>
+                <th className="px-3 py-2 text-left font-medium">Inicio</th>
+                <th className="px-3 py-2 text-left font-medium">Fin</th>
+                <th className="px-3 py-2 text-left font-medium">Estado</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {stages.map((st) => (
+                <tr key={st.id} className={st.state === 'process' ? 'bg-sky-50 font-semibold text-slate-900' : 'text-slate-700'}>
+                  <td className="px-3 py-1.5 whitespace-nowrap">{st.name || '—'}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap">{st.code || '—'}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap">{formatStageDate(st.date_start)}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap">{formatStageDate(st.date_stop)}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap">
+                    <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${stageBadgeClass(st.state)}`}>
+                      {STAGE_STATE_LABELS[st.state] || st.state}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function PresupuestosPage() {
   const [projects, setProjects] = useState<PortalProject[]>([]);
   const [selectedProject, setSelectedProject] = useState<number | ''>('');
@@ -208,6 +303,7 @@ export default function PresupuestosPage() {
 
   const [info, setInfo] = useState<BudgetEditorInfo | null>(null);
   const [nodes, setNodes] = useState<BudgetNode[]>([]);
+  const [stages, setStages] = useState<BudgetStageItem[]>([]);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [focusId, setFocusId] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -260,6 +356,7 @@ export default function PresupuestosPage() {
     }
     if (res.budget) setInfo(res.budget);
     if (res.nodes) setNodes(res.nodes);
+    if (res.stages) setStages(res.stages);
     if (okText) setMsg({ text: okText, error: false });
     return true;
   }
@@ -282,6 +379,7 @@ export default function PresupuestosPage() {
     setSelectedBudget('');
     setBudgets([]);
     setNodes([]);
+    setStages([]);
     setInfo(null);
     setMsg(null);
   }
@@ -291,6 +389,7 @@ export default function PresupuestosPage() {
     setSelectedProject(pid);
     setSelectedBudget('');
     setNodes([]);
+    setStages([]);
     setInfo(null);
     setBudgets([]);
     if (!pid) return;
@@ -304,6 +403,7 @@ export default function PresupuestosPage() {
     saveFilter(FILTER_STORAGE_KEY, { project: selectedProject, budget: bid });
     setSelectedBudget(bid);
     setNodes([]);
+    setStages([]);
     setInfo(null);
     if (bid) await loadBudget(bid as number, true);
   }
@@ -514,6 +614,7 @@ export default function PresupuestosPage() {
                 Recalcular
               </button>
             )}
+            <StagesDropdown stages={stages} />
             <div className="ml-auto flex items-center gap-2 text-sm min-h-[1.5rem]">
               {busy && <span className="text-slate-500">Guardando...</span>}
               {!busy && msg && (
