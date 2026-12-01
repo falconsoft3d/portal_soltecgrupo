@@ -276,15 +276,16 @@ export default function PrevisionTesoreriaPage() {
               <h2>Próximos movimientos <small>30 días</small><SaberMas id="p_proximos" /></h2>
               <Tbl name="Próximos movimientos" className="tbl scroll">
                 <table>
-                  <thead><tr><th>Fecha</th><th>Tipo</th><th>Concepto</th><th>Diario</th><th className="n">Importe</th><th className="n">Saldo</th></tr></thead>
+                  <thead><tr><th>Fecha</th><th>Tipo</th><th>Diario</th><th className="n">Importe</th><th className="n">Saldo</th><th>Concepto</th></tr></thead>
                   <tbody>
                     {calc.prox.length === 0 && <tr><td colSpan={6} className="muted">Sin movimientos en los próximos 30 días.</td></tr>}
                     {calc.prox.map((m, i) => (
                       <tr key={i}>
                         <td>{fD(m.date)}</td><td><span className={`chip ${m.origin}`}>{ORIGIN_LABEL[m.origin]}</span></td>
-                        <td>{m.concept}</td><td className="muted">{m.journal}</td>
+                        <td className="muted">{m.journal}</td>
                         <td className={`n ${m.amount < 0 ? 'neg' : ''}`}>{e2(m.amount)}</td>
                         <td className={`n ${m.acc < 0 ? 'neg' : ''}`}>{e0(m.acc)}</td>
+                        <td>{m.concept}</td>
                       </tr>
                     ))}
                   </tbody>
