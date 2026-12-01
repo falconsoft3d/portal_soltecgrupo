@@ -381,6 +381,14 @@ function stateBadge(state: string): string {
   return 'bg-gray-50 text-gray-700 border-gray-200';
 }
 
+type ColumnBlock = 'ant' | 'ori' | 'act';
+
+const COLUMN_BLOCKS: { key: ColumnBlock; label: string }[] = [
+  { key: 'ant', label: 'Anterior' },
+  { key: 'ori', label: 'Origen' },
+  { key: 'act', label: 'Actual' },
+];
+
 export default function CertificacionesPage() {
   const [certifications, setCertifications] = useState<CertificationItem[]>([]);
   const [projects, setProjects] = useState<PortalProject[]>([]);
@@ -410,6 +418,9 @@ export default function CertificacionesPage() {
   const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set());
   const [onlyHoursAct, setOnlyHoursAct] = useState(false);
   const [hideTheory, setHideTheory] = useState(false);
+  const [visibleBlocks, setVisibleBlocks] = useState<Record<ColumnBlock, boolean>>({ ant: true, ori: true, act: true });
+  const anyBlockHidden = !visibleBlocks.ant || !visibleBlocks.ori || !visibleBlocks.act;
+  const nameWrapClass = anyBlockHidden ? 'whitespace-nowrap' : 'whitespace-normal';
   const [isExporting, setIsExporting] = useState(false);
 
   const filteredLines = useMemo(
@@ -660,7 +671,7 @@ export default function CertificacionesPage() {
     return (
       <React.Fragment key={node.key}>
         <tr onClick={() => toggleChapter(node.key)} className={rowClass}>
-          <td className={`py-2 whitespace-normal ${nameClass}`} style={{ paddingLeft: indent, paddingRight: 12 }}>
+          <td className={`py-2 ${nameWrapClass} ${nameClass}`} style={{ paddingLeft: indent, paddingRight: 12 }}>
             <span className="inline-block w-4 text-gray-400">{isOpen ? '▼' : '▶'}</span>
             {node.name}
             <span className="ml-2 text-xs font-normal text-gray-400">({countLines(node)} partidas)</span>
@@ -671,6 +682,8 @@ export default function CertificacionesPage() {
           <td className="px-3 py-2 text-right text-gray-400">—</td>
           <td className="px-3 py-2 text-right text-gray-400">—</td>
           <td className="px-3 py-2 text-right font-semibold text-gray-900 border-r border-gray-300">{formatCurrency(node.impPresupTotal)}</td>
+          {visibleBlocks.ant && (
+          <>
           <td className="px-3 py-2 text-right text-gray-400">—</td>
           {!hideTheory && (
           <>
@@ -683,6 +696,10 @@ export default function CertificacionesPage() {
           <td className="px-3 py-2 text-right font-semibold text-gray-900">{formatCurrency(node.impAntTotal)}</td>
           <td className="px-3 py-2 text-right text-gray-400">—</td>
           <td className="px-3 py-2 text-right text-gray-400">—</td>
+          </>
+          )}
+          {visibleBlocks.ori && (
+          <>
           <td className="px-3 py-2 text-right text-gray-400 border-l border-gray-300">—</td>
           {!hideTheory && (
           <>
@@ -695,6 +712,10 @@ export default function CertificacionesPage() {
           <td className="px-3 py-2 text-right font-semibold text-gray-900">{formatCurrency(node.impOriTotal)}</td>
           <td className="px-3 py-2 text-right text-gray-400">—</td>
           <td className="px-3 py-2 text-right text-gray-400">—</td>
+          </>
+          )}
+          {visibleBlocks.act && (
+          <>
           <td className="px-3 py-2 text-right text-gray-400 border-l border-gray-300">—</td>
           {!hideTheory && (
           <>
@@ -707,18 +728,22 @@ export default function CertificacionesPage() {
           <td className="px-3 py-2 text-right font-semibold text-gray-900">{formatCurrency(node.impActTotal)}</td>
           <td className="px-3 py-2 text-right text-gray-400">—</td>
           <td className="px-3 py-2 text-right text-gray-400">—</td>
+          </>
+          )}
         </tr>
         {isOpen && node.children.map((child) => renderChapterNode(child, depth + 1))}
         {isOpen && node.lines.map((line) => (
           <React.Fragment key={line.id}>
             <tr>
-              <td className="py-2 text-gray-900 whitespace-normal" style={{ paddingLeft: indent + 20, paddingRight: 12 }}>{line.concept}</td>
+              <td className={`py-2 text-gray-900 ${nameWrapClass}`} style={{ paddingLeft: indent + 20, paddingRight: 12 }}>{line.concept}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatQty(line.hours_presup)}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatRatio(line.budget_qty, line.hours_presup)}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatCurrencyRatio(line.amount_budget, line.hours_presup)}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatQty(line.budget_qty)}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatCurrency(line.sale_price)}</td>
               <td className="px-3 py-2 text-right text-gray-600 border-r border-gray-300">{formatCurrency(line.amount_budget)}</td>
+              {visibleBlocks.ant && (
+              <>
               <td className="px-3 py-2 text-right text-gray-600">{formatQty(line.hours_ant)}</td>
               {!hideTheory && (
               <>
@@ -731,6 +756,10 @@ export default function CertificacionesPage() {
               <td className="px-3 py-2 text-right text-gray-600">{formatCurrency(line.imp_ant)}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatRealProgressPercent(line.qty_acc, line.budget_qty)}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatDeviationPercent(line.qty_acc, line.hours_ant, line.budget_qty, line.hours_presup)}</td>
+              </>
+              )}
+              {visibleBlocks.ori && (
+              <>
               <td className="px-3 py-2 text-right text-gray-600 border-l border-gray-300">{formatQty(line.hours_ori)}</td>
               {!hideTheory && (
               <>
@@ -757,6 +786,10 @@ export default function CertificacionesPage() {
               <td className="px-3 py-2 text-right text-gray-600">{formatCurrency(line.imp_orig)}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatRealProgressPercent(line.quantity_to_cert_o, line.budget_qty)}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatDeviationPercent(line.quantity_to_cert_o, line.hours_ori, line.budget_qty, line.hours_presup)}</td>
+              </>
+              )}
+              {visibleBlocks.act && (
+              <>
               <td className="px-3 py-2 text-right text-gray-600 border-l border-gray-300">{formatQty(line.hours_act)}</td>
               {!hideTheory && (
               <>
@@ -783,10 +816,12 @@ export default function CertificacionesPage() {
               <td className="px-3 py-2 text-right text-gray-900 font-medium">{formatCurrency(line.amount_certif)}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatRealProgressPercent(line.quantity_to_cert, line.budget_qty)}</td>
               <td className="px-3 py-2 text-right text-gray-600">{formatDeviationPercent(line.quantity_to_cert, line.hours_act, line.budget_qty, line.hours_presup)}</td>
+              </>
+              )}
             </tr>
             {line.labor_resources.map((labor) => (
               <tr key={`labor-${labor.id}`} className="bg-sky-50/60">
-                <td className="py-1.5 text-xs text-sky-800 whitespace-normal" style={{ paddingLeft: indent + 36, paddingRight: 12 }}>
+                <td className={`py-1.5 text-xs text-sky-800 ${nameWrapClass}`} style={{ paddingLeft: indent + 36, paddingRight: 12 }}>
                   ↳ {labor.name}
                 </td>
                 <td className="px-3 py-1.5 text-right text-sky-800 font-medium">{formatQty(labor.hours_presup)}</td>
@@ -795,6 +830,8 @@ export default function CertificacionesPage() {
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
                 <td className="px-3 py-1.5 text-right text-gray-400 border-r border-gray-300">—</td>
+                {visibleBlocks.ant && (
+                <>
                 <td className="px-3 py-1.5 text-right text-sky-800 font-medium">{formatQty(labor.hours_ant)}</td>
                 {!hideTheory && (
                 <>
@@ -807,6 +844,10 @@ export default function CertificacionesPage() {
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
+                </>
+                )}
+                {visibleBlocks.ori && (
+                <>
                 <td className="px-3 py-1.5 text-right text-sky-800 font-medium border-l border-gray-300">{formatQty(labor.hours_ori)}</td>
                 {!hideTheory && (
                 <>
@@ -819,6 +860,10 @@ export default function CertificacionesPage() {
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
+                </>
+                )}
+                {visibleBlocks.act && (
+                <>
                 <td className="px-3 py-1.5 text-right text-sky-800 font-medium border-l border-gray-300">{formatQty(labor.hours_act)}</td>
                 {!hideTheory && (
                 <>
@@ -831,6 +876,8 @@ export default function CertificacionesPage() {
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
                 <td className="px-3 py-1.5 text-right text-gray-400">—</td>
+                </>
+                )}
               </tr>
             ))}
           </React.Fragment>
@@ -1372,6 +1419,27 @@ export default function CertificacionesPage() {
               >
                 {hideTheory ? '✓ ' : ''}Planificación
               </button>
+              <div className="flex items-center gap-1 rounded-full border border-gray-300 bg-white px-1 py-0.5" title="Mostrar u ocultar bloques de columnas">
+                <span className="pl-1.5 pr-0.5 text-xs text-gray-500">Columnas:</span>
+                {COLUMN_BLOCKS.map((block) => {
+                  const visible = visibleBlocks[block.key];
+                  return (
+                    <button
+                      key={block.key}
+                      type="button"
+                      onClick={() => setVisibleBlocks((prev) => ({ ...prev, [block.key]: !prev[block.key] }))}
+                      aria-pressed={visible}
+                      className={`px-2.5 py-0.5 rounded-full text-xs font-semibold transition ${
+                        visible
+                          ? 'bg-slate-700 text-white hover:bg-slate-800'
+                          : 'bg-white text-gray-400 line-through hover:bg-gray-100'
+                      }`}
+                    >
+                      {block.label}
+                    </button>
+                  );
+                })}
+              </div>
               <button
                 type="button"
                 onClick={() => setOnlyHoursAct((v) => !v)}
@@ -1400,6 +1468,8 @@ export default function CertificacionesPage() {
                     <td className="px-3 py-1.5"></td>
                     <td className="px-3 py-1.5"></td>
                     <td className="px-3 py-1.5 text-right font-bold text-sky-700 border-r border-gray-300">{formatCurrency(amountTotals.impPresupTotal)}</td>
+                    {visibleBlocks.ant && (
+                    <>
                     <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatQty(hoursTotals.hours_ant)}</td>
                     {!hideTheory && (
                     <>
@@ -1412,6 +1482,10 @@ export default function CertificacionesPage() {
                     <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatCurrency(amountTotals.impAntTotal)}</td>
                     <td className="px-3 py-1.5"></td>
                     <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatAggregateDeviationPercent(amountTotals.impAntTotal, amountTotals.eurTAntTotal)}</td>
+                    </>
+                    )}
+                    {visibleBlocks.ori && (
+                    <>
                     <td className="px-3 py-1.5 text-right font-bold text-sky-700 border-l border-gray-300">{formatQty(hoursTotals.hours_ori)}</td>
                     {!hideTheory && (
                     <>
@@ -1424,6 +1498,10 @@ export default function CertificacionesPage() {
                     <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatCurrency(amountTotals.impOriTotal)}</td>
                     <td className="px-3 py-1.5"></td>
                     <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatAggregateDeviationPercent(amountTotals.impOriTotal, amountTotals.eurTOriTotal)}</td>
+                    </>
+                    )}
+                    {visibleBlocks.act && (
+                    <>
                     <td className="px-3 py-1.5 text-right font-bold text-sky-700 border-l border-gray-300">{formatQty(hoursTotals.hours_act)}</td>
                     {!hideTheory && (
                     <>
@@ -1436,6 +1514,8 @@ export default function CertificacionesPage() {
                     <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatCurrency(amountTotals.impActTotal)}</td>
                     <td className="px-3 py-1.5"></td>
                     <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatAggregateDeviationPercent(amountTotals.impActTotal, amountTotals.eurTActTotal)}</td>
+                    </>
+                    )}
                   </tr>
                   <tr>
                     <th className="px-3 py-2 text-left">Capítulo / Partida</th>
@@ -1445,6 +1525,8 @@ export default function CertificacionesPage() {
                     <th className="px-3 py-2 text-right">Cant. Presup.</th>
                     <th className="px-3 py-2 text-right">Precio</th>
                     <th className="px-3 py-2 text-right border-r border-gray-300">Imp. Presup.</th>
+                    {visibleBlocks.ant && (
+                    <>
                     <th className="px-3 py-2 text-right">H Ant.</th>
                     {!hideTheory && (
                     <>
@@ -1457,6 +1539,10 @@ export default function CertificacionesPage() {
                     <th className="px-3 py-2 text-right">Imp. Ant.</th>
                     <th className="px-3 py-2 text-right">Avance R.</th>
                     <th className="px-3 py-2 text-right">Desvío.</th>
+                    </>
+                    )}
+                    {visibleBlocks.ori && (
+                    <>
                     <th className="px-3 py-2 text-right border-l border-gray-300">H Ori.</th>
                     {!hideTheory && (
                     <>
@@ -1469,6 +1555,10 @@ export default function CertificacionesPage() {
                     <th className="px-3 py-2 text-right">Imp. Ori.</th>
                     <th className="px-3 py-2 text-right">Avance R.</th>
                     <th className="px-3 py-2 text-right">Desvío.</th>
+                    </>
+                    )}
+                    {visibleBlocks.act && (
+                    <>
                     <th className="px-3 py-2 text-right border-l border-gray-300">H Act.</th>
                     {!hideTheory && (
                     <>
@@ -1481,6 +1571,8 @@ export default function CertificacionesPage() {
                     <th className="px-3 py-2 text-right">Imp. Act.</th>
                     <th className="px-3 py-2 text-right">Avance R.</th>
                     <th className="px-3 py-2 text-right">Desvío.</th>
+                    </>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
