@@ -1239,10 +1239,31 @@ export interface AccountingAging {
   current: number; d30: number; d60: number; d90: number; d90p: number; overdue: number; total: number;
 }
 
+/** Retención de garantía pendiente de una factura (no es deuda: se devuelve/paga en su fecha). */
+export interface AccountingRetention {
+  move_id: number;
+  invoice: string;
+  kind: 'customers' | 'suppliers';
+  company_id: number | false;
+  partner_id: number | false;
+  partner: string;
+  project_id: number | false;
+  project: string;
+  amount: number;
+  invoice_date: string | null;
+  /** Clientes: Fecha Fin de Garantía del proyecto (null = pendiente). Proveedores: fecha de factura + 1 año. */
+  return_date: string | null;
+  overdue: boolean;
+}
+
+export interface AccountingRetentionTotals { total: number; count: number; undated: number; undated_count: number; overdue: number }
+export interface AccountingRetentionSummary { customers: AccountingRetentionTotals; suppliers: AccountingRetentionTotals }
+
 export interface AccountingDebtCompany {
   id: number; name: string; short: string;
   customers: { total: number; overdue: number; count: number };
   suppliers: { total: number; overdue: number; count: number };
+  retention?: { customers: number; suppliers: number };
   draft_bills_count: number; draft_bills_amount: number; to_check_count: number;
 }
 
@@ -1252,6 +1273,8 @@ export interface AccountingOverviewResponse extends ApiResponse {
   selected_company_ids?: number[];
   debt?: { customers: AccountingAging & { count: number }; suppliers: AccountingAging & { count: number } };
   debt_companies?: AccountingDebtCompany[];
+  retentions?: AccountingRetentionSummary;
+  retention_items?: AccountingRetention[];
   overdue_customers?: AccountingAmountRow[];
   overdue_suppliers?: AccountingAmountRow[];
   treasury?: { id: number; name: string; type: string; company: string; company_short: string; portfolio: boolean; entity: string; balance: number }[];
@@ -1353,6 +1376,8 @@ export interface AccountingForecastResponse extends ApiResponse {
   adjustments?: AccountingAdjustment[];
   estimate?: { company_id: number; in: number; out: number }[];
   estimate_days?: number;
+  retentions?: AccountingRetentionSummary;
+  retention_items?: AccountingRetention[];
 }
 
 export const apiAccountingForecast = (token: string, company_ids: number[] = []): Promise<AccountingForecastResponse> =>
@@ -1372,6 +1397,8 @@ export interface AccountingAnalysisResponse extends ApiResponse {
   values?: Record<string, number[]>;
   unmapped?: AccountingUnmapped[];
   employees_now?: number;
+  /** Retenciones de garantía pendientes hoy (informativo: siguen dentro de los saldos contables). */
+  retentions?: AccountingRetentionSummary;
   include_draft?: boolean;
   available_years?: number[];
 }
@@ -1383,19 +1410,24 @@ export interface AccountingPeriod { year: number; months: number[] }
 export const apiAccountingAnalysis = (token: string, company_ids: number[] = [], periods: AccountingPeriod[] = [], include_draft = true): Promise<AccountingAnalysisResponse> =>
   post('/api/accounting/analysis', { company_ids, periods, include_draft }, token) as Promise<AccountingAnalysisResponse>;
 
+/** Parte del pendiente: solo deuda (por defecto), solo retenciones de garantía o ambas. */
+export type AccountingDebtPart = 'debt' | 'ret' | 'all';
+
 /** Descripción de un importe a desglosar en apuntes (la interpreta Odoo). */
 export type AccountingDrillSpec =
-  | { t: 'debt'; side: 'customers' | 'suppliers'; overdue?: boolean; partner?: number; c?: number[]; l?: string }
+  | { t: 'debt'; side: 'customers' | 'suppliers'; overdue?: boolean; partner?: number; r?: AccountingDebtPart; c?: number[]; l?: string }
   | { t: 'treasury'; j?: number[]; c?: number[]; l?: string }
   | { t: 'pay'; dir: 'in' | 'out'; month?: string; partner?: number; c?: number[]; l?: string }
   | { t: 'sched'; dir: 'in' | 'out'; to?: string; j?: number[]; c?: number[]; l?: string }
-  | { t: 'estim'; c?: number[]; l?: string }
+  | { t: 'estim'; r?: AccountingDebtPart; c?: number[]; l?: string }
   | { t: 'acct'; key: string; year: number; m?: number[]; draft?: boolean; c?: number[]; l?: string }
   | { t: 'free'; from?: string; to?: string; account?: string; journal?: number; partner?: string; text?: string; draft?: boolean; c?: number[]; l?: string };
 
 export interface AccountingMoveLine {
   id: number; date: string | null; move_id: number | false; move: string; journal: string; account: string; partner: string;
   label: string; ref: string; debit: number; credit: number; balance: number; residual: number; date_maturity: string | null;
+  /** Parte del pendiente que es retención de garantía (en deuda y estimación). */
+  retention?: number;
   state: string; company_id: number | false;
 }
 

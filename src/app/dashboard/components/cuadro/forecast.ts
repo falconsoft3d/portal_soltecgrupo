@@ -6,8 +6,8 @@ import { useState } from 'react';
 import type { AccountingForecastJournal, AccountingForecastResponse } from '@/lib/api';
 import { DAY, addMonthsIso, fD, toIso, toTime } from './lib';
 
-export type Origin = 'cobro' | 'pago' | 'ajuste' | 'estim';
-export const ORIGIN_LABEL: Record<Origin, string> = { cobro: 'Cobro', pago: 'Pago', ajuste: 'Ajuste', estim: 'Estimación' };
+export type Origin = 'cobro' | 'pago' | 'ajuste' | 'estim' | 'ret';
+export const ORIGIN_LABEL: Record<Origin, string> = { cobro: 'Cobro', pago: 'Pago', ajuste: 'Ajuste', estim: 'Estimación', ret: 'Retención' };
 
 export interface Mov {
   date: string; amount: number; origin: Origin; company_id: number; journal_id: number | false; journal: string; concept: string;
@@ -15,10 +15,12 @@ export interface Mov {
 
 export interface Toggles {
   adj: boolean; cob: boolean; pag: boolean; est: boolean; cart: boolean; base: 'book' | 'statement';
+  /** Devolución de retenciones de garantía (cobro de clientes / pago a proveedores) en su fecha prevista. */
+  ret: boolean;
   /** Diarios elegidos en el desplegable (vacío = todos). No se guarda con los interruptores. */
   journalIds?: number[];
 }
-const DEFAULT_TOGGLES: Toggles = { adj: true, cob: true, pag: true, est: false, cart: true, base: 'book' };
+const DEFAULT_TOGGLES: Toggles = { adj: true, cob: true, pag: true, est: false, ret: true, cart: true, base: 'book' };
 const TOGGLES_KEY = 'portal_cf_toggles_v1';
 
 /** Interruptores de la previsión (se recuerdan en el navegador y los comparte Bancos). */
@@ -94,6 +96,23 @@ export function movimientos(data: AccountingForecastResponse, t: Toggles, end: s
       company_id: e.company_id, journal_id: e.journal_id, journal: e.journal, concept: e.concept,
     });
   }
+  // Banco principal (mayor saldo) de cada compañía: ahí se imputan estimación y retenciones
+  const mainBank = (cid: number | false) => (data.journals ?? []).filter((j) => j.company_id === cid && j.kind === 'banco').sort((a, b) => b.balance - a.balance)[0];
+  if (t.ret) {
+    // Retenciones con fecha prevista: clientes = cobro en la Fecha Fin de Garantía; proveedores = pago a un año
+    // de la factura. Si la fecha ya pasó, se sitúan hoy (vencidas). Las de clientes sin fecha van aparte.
+    for (const r of data.retention_items ?? []) {
+      if (!r.return_date || r.return_date > end || !r.amount) continue;
+      const main = mainBank(r.company_id);
+      const customer = r.kind === 'customers';
+      out.push({
+        date: r.return_date < today ? today : r.return_date,
+        amount: customer ? r.amount : -r.amount,
+        origin: 'ret', company_id: r.company_id || 0, journal_id: main?.id ?? false, journal: main?.name ?? '',
+        concept: [`Retención ${customer ? 'de cliente' : 'a proveedor'}${r.overdue ? ' (vencida)' : ''}`, r.invoice, r.project, r.partner].filter(Boolean).join(' · '),
+      });
+    }
+  }
   if (t.est) {
     const n = data.estimate_days ?? 60;
     const days: string[] = [];
@@ -104,7 +123,7 @@ export function movimientos(data: AccountingForecastResponse, t: Toggles, end: s
     }
     for (const est of data.estimate ?? []) {
       // Se imputa al banco principal (mayor saldo) de la compañía
-      const main = (data.journals ?? []).filter((j) => j.company_id === est.company_id && j.kind === 'banco').sort((a, b) => b.balance - a.balance)[0];
+      const main = mainBank(est.company_id);
       const per = (est.in - est.out) / (days.length || 1);
       if (!per) continue;
       for (const d of days) {

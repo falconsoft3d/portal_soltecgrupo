@@ -187,6 +187,11 @@ function ApuntesInner() {
 
   // Deuda y estimación: facturas pendientes, con vencimiento e importe pendiente
   const isDebt = spec.t === 'debt' || spec.t === 'estim';
+  // Parte del pendiente que se revisa: deuda (sin retenciones de garantía), solo retenciones o ambas
+  const debtPart = isDebt ? ((spec as { r?: string }).r ?? 'debt') : '';
+  const pendLabel = debtPart === 'ret' ? 'Retención' : 'Pendiente';
+  const pendNote = debtPart === 'ret' ? 'Retenciones de garantía pendientes: no son deuda.'
+    : debtPart === 'all' ? 'Deuda más retenciones de garantía.' : 'Sin las retenciones de garantía, que se ven aparte.';
   const count = data?.count ?? 0;
   const lines = data?.lines ?? [];
   const totals = data?.totals;
@@ -207,7 +212,7 @@ function ApuntesInner() {
         if (!res.success) break;
         all.push(...(res.lines ?? []));
       }
-      const head = ['Compañía', 'Fecha', 'Asiento', 'Diario', 'Cuenta', 'Contacto', 'Etiqueta', 'Referencia', 'Vencimiento', 'Debe', 'Haber', 'Saldo', 'Pendiente', 'Estado'];
+      const head = ['Compañía', 'Fecha', 'Asiento', 'Diario', 'Cuenta', 'Contacto', 'Etiqueta', 'Referencia', 'Vencimiento', 'Debe', 'Haber', 'Saldo', pendLabel, 'Estado'];
       const eur = (n: number) => ({ v: n, t: 'n' as const, z: '#,##0.00 "€"' });
       const rows = all.map((l) => [
         companyFull(l.company_id as number), l.date ? fD(l.date) : '', l.move, l.journal, l.account, l.partner, l.label, l.ref, l.date_maturity ? fD(l.date_maturity) : '',
@@ -263,9 +268,9 @@ function ApuntesInner() {
               <div className="card kpi"><div className="lbl">Debe</div><div className="val">{e2(totals?.debit ?? 0)}</div></div>
               <div className="card kpi"><div className="lbl">Haber</div><div className="val">{e2(totals?.credit ?? 0)}</div></div>
               <div className="card kpi">
-                <div className="lbl">{isDebt ? 'Pendiente' : 'Saldo (debe − haber)'}</div>
+                <div className="lbl">{isDebt ? pendLabel : 'Saldo (debe − haber)'}</div>
                 <div className="val"><span className={(isDebt ? totals?.residual ?? 0 : totals?.balance ?? 0) < 0 ? 'neg' : ''}>{e2(isDebt ? totals?.residual ?? 0 : totals?.balance ?? 0)}</span></div>
-                <div className="sub">En pasivo, ingresos o patrimonio el saldo sale negativo aunque el cuadro lo muestre en positivo.</div>
+                <div className="sub">{isDebt ? `${pendNote} ` : ''}En pasivo, ingresos o patrimonio el saldo sale negativo aunque el cuadro lo muestre en positivo.</div>
               </div>
             </div>
 
@@ -288,7 +293,7 @@ function ApuntesInner() {
                     <tr>
                       <th>Fecha</th><th>Asiento</th><th>Diario</th><th>Cuenta</th><th>Contacto</th><th>Etiqueta</th>
                       {isDebt && <th>Vencimiento</th>}
-                      <th className="n">Debe</th><th className="n">Haber</th><th className="n">Saldo</th>{isDebt && <th className="n">Pendiente</th>}
+                      <th className="n">Debe</th><th className="n">Haber</th><th className="n">Saldo</th>{isDebt && <th className="n">{pendLabel}</th>}
                     </tr>
                   </thead>
                   <tbody>

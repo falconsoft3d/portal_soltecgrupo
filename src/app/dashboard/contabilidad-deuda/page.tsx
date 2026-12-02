@@ -12,7 +12,7 @@ import { Drill, chartDrill } from '../components/cuadro/drill';
 import { Tbl } from '../components/cuadro/xlsx';
 import { SaberMas } from '../components/cuadro/info';
 import {
-  C, baseOpts, compact, companyColor, donutConfig, e0, entColor, fM, fonts, hbarOpts, pct, rgba, zeroLine,
+  C, baseOpts, compact, companyColor, donutConfig, e0, e2, entColor, fD, fM, fonts, hbarOpts, pct, rgba, zeroLine,
 } from '../components/cuadro/lib';
 
 type State = 'ok' | 'warn' | 'bad';
@@ -63,6 +63,10 @@ function methodColor(name: string, i: number) {
   return ['#2f62c4', '#5f9f2a', '#8a46a3', '#1386c6', '#b08a2e'][i % 5];
 }
 
+type DebtView = 'debt' | 'ret' | 'both';
+const VIEW_KEY = 'portal_cf_debt_view_v1';
+const VIEWS: [DebtView, string][] = [['debt', 'Solo deuda'], ['ret', 'Solo retenciones'], ['both', 'Deuda y retenciones']];
+
 function Legend({ items }: { items: { label: string; color: string; line?: boolean }[] }) {
   return (
     <div className="legend">
@@ -77,6 +81,12 @@ export default function ContabilidadDeudaPage() {
   const [data, setData] = useState<AccountingOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  // Deuda y retenciones de garantía se muestran y filtran por separado
+  const [view, setViewState] = useState<DebtView>(() => {
+    try { const v = typeof window !== 'undefined' ? localStorage.getItem(VIEW_KEY) : null; return v === 'debt' || v === 'ret' ? v : 'both'; } catch { return 'both'; }
+  });
+  const setView = (v: DebtView) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* sin almacenamiento */ } };
+  const showDebt = view !== 'ret', showRet = view !== 'debt';
 
   useEffect(() => {
     const token = getToken();
@@ -106,10 +116,26 @@ export default function ContabilidadDeudaPage() {
     const sel = data.selected_company_ids ?? [];
     const go = (href: string) => router.push(href);
 
-    // Deuda por compañía (barras horizontales apiladas)
-    const lbl: string[] = [], d1: number[] = [], d2: number[] = [], d3: number[] = [], d4: number[] = [];
-    for (const c of dc) { lbl.push(`Clientes · ${c.short}`); d1.push(c.customers.total - c.customers.overdue); d2.push(c.customers.overdue); d3.push(0); d4.push(0); }
-    for (const c of dc) { lbl.push(`Proveedores · ${c.short}`); d1.push(0); d2.push(0); d3.push(c.suppliers.total - c.suppliers.overdue); d4.push(c.suppliers.overdue); }
+    // Deuda por compañía (barras horizontales apiladas); las retenciones, si se muestran, en su propio color
+    type Side = 'customers' | 'suppliers';
+    type Comp = (typeof dc)[number];
+    const lbl = [...dc.map((c) => `Clientes · ${c.short}`), ...dc.map((c) => `Proveedores · ${c.short}`)];
+    const at = (side: Side, f: (c: Comp) => number) => [...dc.map((c) => (side === 'customers' ? f(c) : 0)), ...dc.map((c) => (side === 'suppliers' ? f(c) : 0))];
+    const sets: { label: string; color: string; side: Side; data: number[]; overdue?: boolean; ret?: boolean }[] = [];
+    if (showDebt) {
+      sets.push(
+        { label: 'Clientes al día', color: C.cobro, side: 'customers', overdue: false, data: at('customers', (c) => c.customers.total - c.customers.overdue) },
+        { label: 'Clientes atrasado', color: C.neg, side: 'customers', overdue: true, data: at('customers', (c) => c.customers.overdue) },
+        { label: 'Proveedores al día', color: C.pago, side: 'suppliers', overdue: false, data: at('suppliers', (c) => c.suppliers.total - c.suppliers.overdue) },
+        { label: 'Proveedores atrasado', color: C.warn, side: 'suppliers', overdue: true, data: at('suppliers', (c) => c.suppliers.overdue) },
+      );
+    }
+    if (showRet) {
+      sets.push(
+        { label: 'Retenciones de clientes', color: C.ret, side: 'customers', ret: true, data: at('customers', (c) => c.retention?.customers ?? 0) },
+        { label: 'Retenciones a proveedores', color: rgba(C.ret, 0.55), side: 'suppliers', ret: true, data: at('suppliers', (c) => c.retention?.suppliers ?? 0) },
+      );
+    }
     const o = baseOpts();
     o.indexAxis = 'y'; o.scales.x.stacked = true; o.scales.y.stacked = true;
     o.scales.x.ticks.callback = (v: number | string) => compact(Number(v)); o.scales.x.grid = { color: C.line };
@@ -121,16 +147,14 @@ export default function ContabilidadDeudaPage() {
       const n = dc.length;
       const customers = i < n;
       const comp = dc[customers ? i : i - n];
-      if (!comp || (customers ? ds > 1 : ds < 2)) return null;
-      const overdue = ds === 1 || ds === 3;
-      return { t: 'debt', side: customers ? 'customers' : 'suppliers', overdue, c: [comp.id], l: `${customers ? 'Clientes' : 'Proveedores'} ${overdue ? 'atrasado' : 'al día'} · ${comp.short}` };
+      const set = sets[ds];
+      if (!comp || !set || set.side !== (customers ? 'customers' : 'suppliers')) return null;
+      const who = customers ? 'Clientes' : 'Proveedores';
+      if (set.ret) return { t: 'debt', side: set.side, r: 'ret', c: [comp.id], l: `Retenciones de garantía · ${who.toLowerCase()} · ${comp.short}` };
+      return { t: 'debt', side: set.side, overdue: set.overdue, c: [comp.id], l: `${who} ${set.overdue ? 'atrasado' : 'al día'} · ${comp.short}` };
     }));
-    const deuda = { type: 'bar', data: { labels: lbl, datasets: [
-      { label: 'Clientes al día', data: d1, backgroundColor: C.cobro, borderRadius: 4, barThickness: 26 },
-      { label: 'Clientes atrasado', data: d2, backgroundColor: C.neg, borderRadius: 4, barThickness: 26 },
-      { label: 'Proveedores al día', data: d3, backgroundColor: C.pago, borderRadius: 4, barThickness: 26 },
-      { label: 'Proveedores atrasado', data: d4, backgroundColor: C.warn, borderRadius: 4, barThickness: 26 },
-    ] }, options: o };
+    const deuda = { type: 'bar', data: { labels: lbl, datasets: sets.map((d) => ({ label: d.label, data: d.data, backgroundColor: d.color, borderRadius: 4, barThickness: 26 })) }, options: o };
+    const deudaLegend = sets.map((d) => ({ label: d.label, color: d.color }));
 
     // Dónde está la tesorería (donut, 7 diarios + otros)
     const bpos = (data.treasury ?? []).filter((b) => b.balance > 0).sort((a, b) => b.balance - a.balance);
@@ -171,7 +195,7 @@ export default function ContabilidadDeudaPage() {
 
     const mi = data.methods_in ?? [], mo = data.methods_out ?? [];
     return {
-      deuda, teso, tLegend: tLabels.map((l, i) => ({ label: `${l} · ${compact(tData[i])}`, color: tColors[i] })),
+      deuda, deudaLegend, teso, tLegend: tLabels.map((l, i) => ({ label: `${l} · ${compact(tData[i])}`, color: tColors[i] })),
       hist,
       topC: hbar(data.top_customers ?? [], C.cobro, 'in'), topP: hbar(data.top_suppliers ?? [], C.pago, 'out'),
       metC: donutConfig(mi.map((r) => r.name), mi.map((r) => r.amount), mi.map((r, i) => methodColor(r.name, i))),
@@ -179,7 +203,7 @@ export default function ContabilidadDeudaPage() {
       legC: mi.map((r, i) => ({ label: `${r.name} · ${compact(r.amount)}`, color: methodColor(r.name, i) })),
       legP: mo.map((r, i) => ({ label: `${r.name} · ${compact(r.amount)}`, color: methodColor(r.name, i) })),
     };
-  }, [data, router]);
+  }, [data, router, showDebt, showRet]);
 
   /* ---------------- KPIs e indicadores ---------------- */
   let body = null;
@@ -194,9 +218,23 @@ export default function ContabilidadDeudaPage() {
     const w = (a: number, b: number) => `${b ? Math.max(0, (a / b) * 100) : 0}%`;
     const projects = data.top_projects ?? [];
     const pmax = projects.length ? projects[0].amount : 1;
+    const ret = data.retentions;
+    const retItems = data.retention_items ?? [];
+    const multiCompany = sel.length > 1;
+    const shortOfId = (id: number | false) => companies.find((c) => c.id === id)?.short ?? '';
 
     body = (
       <section className="panel">
+        <div className="card" style={{ gap: 8 }}>
+          <div className="afhead">
+            <div className="subtabs" role="tablist" aria-label="Qué mostrar">
+              {VIEWS.map(([k, l]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)}>{l}</button>)}
+            </div>
+            <SaberMas id="ret_vista" />
+          </div>
+          <div className="note">Las <b style={{ color: C.ret }}>retenciones de garantía</b> no son deuda: la parte del saldo pendiente de una factura que corresponde a su retención se muestra aparte y no suma en ningún indicador de deuda.</div>
+        </div>
+
         <div className="grid k4">
           <div className="card kpi">
             <div className="head"><span className="ic" style={{ background: 'var(--accent-soft)', color: C.accent }}>{Icon.bank}</span><span className="lbl">Tesorería total</span><SaberMas id="teso_total" /></div>
@@ -204,6 +242,7 @@ export default function ContabilidadDeudaPage() {
             <div className="bar"><i style={{ width: w(liq, teso), background: C.accent }} /><i style={{ width: w(teso - liq, teso), background: C.cG }} /></div>
             <div className="sub">{e0(liq)} líquido · {e0(teso - liq)} en cartera</div>
           </div>
+          {showDebt && <>
           <div className="card kpi">
             <div className="head"><span className="ic" style={{ background: 'var(--pos-bg)', color: C.cobro }}>{Icon.in}</span><span className="lbl">Pendiente de cobro</span><SaberMas id="pend_cobro" /></div>
             <div className="val"><Drill spec={{ t: 'debt', side: 'customers', c: sel, l: 'Pendiente de cobro (clientes)' }}>{e0(cli)}</Drill></div>
@@ -221,21 +260,34 @@ export default function ContabilidadDeudaPage() {
             <div className="val"><span className={pos < 0 ? 'neg' : ''}>{e0(pos)}</span></div>
             <div className="sub">Tesorería + pendiente de cobro − pendiente de pago</div>
           </div>
+          </>}
+          {showRet && ret && <>
+          <div className="card kpi" style={{ borderTop: `4px solid ${C.ret}` }}>
+            <div className="head"><span className="ic" style={{ background: 'var(--ret-bg)', color: C.ret }}>⧗</span><span className="lbl">Retenciones de clientes pendientes de devolución</span><SaberMas id="ret_cli" /></div>
+            <div className="val" style={{ color: C.ret }}><Drill spec={{ t: 'debt', side: 'customers', r: 'ret', c: sel, l: 'Retenciones de garantía de clientes' }}>{e0(ret.customers.total)}</Drill></div>
+            <div className="sub">{ret.customers.count} facturas · <b>{e0(ret.customers.undated)}</b> con fecha de devolución pendiente{ret.customers.overdue ? <> · <b className="neg">{e0(ret.customers.overdue)}</b> vencidas</> : null}</div>
+          </div>
+          <div className="card kpi" style={{ borderTop: `4px solid ${C.ret}` }}>
+            <div className="head"><span className="ic" style={{ background: 'var(--ret-bg)', color: C.ret }}>⧗</span><span className="lbl">Retenciones a proveedores pendientes de pago</span><SaberMas id="ret_pro" /></div>
+            <div className="val" style={{ color: C.ret }}><Drill spec={{ t: 'debt', side: 'suppliers', r: 'ret', c: sel, l: 'Retenciones de garantía a proveedores' }}>{e0(ret.suppliers.total)}</Drill></div>
+            <div className="sub">{ret.suppliers.count} facturas · se pagan un año después de la factura{ret.suppliers.overdue ? <> · <b className="neg">{e0(ret.suppliers.overdue)}</b> vencidas</> : null}</div>
+          </div>
+          </>}
         </div>
 
-        <div className="gauges">
+        {showDebt && <div className="gauges">
           <Gauge v={cob} min={0} max={4} zones={[[1, 'neg'], [1.5, 'warn'], [4, 'pos']]} info="g_cobertura" name="Cobertura de proveedores" valTxt={R2(cob)} formula="(Tesorería + cobros pendientes) / pagos pendientes" state={st(cob, 1.5, 1)} />
           <Gauge v={disp} min={0} max={1.5} zones={[[0.3, 'neg'], [0.6, 'warn'], [1.5, 'pos']]} info="g_disponibilidad" name="Disponibilidad" valTxt={R2(disp)} formula="Tesorería líquida / pagos pendientes" state={st(disp, 0.6, 0.3)} />
           <Gauge v={meses} min={0} max={6} zones={[[1, 'neg'], [2, 'warn'], [6, 'pos']]} info="g_meses" name="Meses de cobertura" valTxt={R2(meses)} formula="Tesorería líquida / salida media mensual (pagos + ajustes)" state={st(meses, 2, 1)} />
           <Gauge v={mor} min={0} max={100} zones={[[10, 'pos'], [25, 'warn'], [100, 'neg']]} info="g_morosidad" name="Morosidad clientes" valTxt={pct(mor)} formula="Atrasado / pendiente de cobro" state={st(mor, 10, 25, true)} />
           <Gauge v={pmc} min={0} max={180} zones={[[60, 'pos'], [90, 'warn'], [180, 'neg']]} info="g_pmc" name="Periodo medio de cobro" valTxt={Number.isFinite(pmc) ? `${Math.round(pmc)} d` : '—'} formula="Pendiente de cobro / cobros 12 m × 365" state={st(pmc, 60, 90, true)} />
           <Gauge v={pmp} min={0} max={180} zones={[[60, 'pos'], [75, 'warn'], [180, 'neg']]} info="g_pmp" name="Periodo medio de pago" valTxt={Number.isFinite(pmp) ? `${Math.round(pmp)} d` : '—'} formula="Pendiente de pago / pagos 12 m × 365 · límite legal 60 días" state={st(pmp, 60, 75, true)} />
-        </div>
+        </div>}
 
         <div className="grid k2">
           <div className="card">
-            <h2><span className="ic" style={{ background: 'var(--pos-bg)', color: C.pos }}>⇅</span>Deuda de clientes y con proveedores <small>al día frente a atrasado</small><SaberMas id="c_deuda" /></h2>
-            <Legend items={[{ label: 'Clientes al día', color: C.cobro }, { label: 'Clientes atrasado', color: C.neg }, { label: 'Proveedores al día', color: C.pago }, { label: 'Proveedores atrasado', color: C.warn }]} />
+            <h2><span className="ic" style={{ background: 'var(--pos-bg)', color: C.pos }}>⇅</span>{view === 'ret' ? 'Retenciones de garantía' : 'Deuda de clientes y con proveedores'} <small>{view === 'debt' ? 'al día frente a atrasado' : view === 'ret' ? 'por compañía' : 'al día, atrasado y retenciones aparte'}</small><SaberMas id="c_deuda" /></h2>
+            <Legend items={charts.deudaLegend} />
             <ChartCanvas config={charts.deuda} />
             <div className="badges">
               {(data.debt_companies ?? []).map((c) => (
@@ -252,6 +304,31 @@ export default function ContabilidadDeudaPage() {
             <Legend items={charts.tLegend} />
           </div>
         </div>
+
+        {showRet && (
+          <div className="card" style={{ borderTop: `4px solid ${C.ret}` }}>
+            <h2><span className="ic" style={{ background: 'var(--ret-bg)', color: C.ret }}>⧗</span>Retenciones de garantía pendientes <small>{retItems.length} facturas · no suman en la deuda</small><SaberMas id="c_ret" /></h2>
+            <Tbl name="Retenciones de garantía" className="tbl scroll" style={{ maxHeight: 420 }}>
+              <table>
+                <thead><tr><th>Tipo</th><th>Proyecto</th><th>Cliente / proveedor</th><th>Factura</th><th>Fecha factura</th><th className="n">Importe retenido</th><th>Devolución prevista</th></tr></thead>
+                <tbody>
+                  {retItems.length === 0 && <tr><td colSpan={7} className="muted">No hay retenciones de garantía pendientes.</td></tr>}
+                  {retItems.map((r) => (
+                    <tr key={r.move_id}>
+                      <td><span className="chip ret">{r.kind === 'customers' ? 'Cliente' : 'Proveedor'}</span></td>
+                      <td>{multiCompany && r.company_id ? <><span className="ctag" style={{ '--tagbg': rgba(colorOfShort(shortOfId(r.company_id)), 0.13), '--tagc': colorOfShort(shortOfId(r.company_id)) } as CSSProperties}>{shortOfId(r.company_id)}</span> </> : null}{r.project || '—'}</td>
+                      <td>{r.partner}</td>
+                      <td><Drill spec={{ t: 'debt', side: r.kind, r: 'ret', partner: r.partner_id || undefined, c: r.company_id ? [r.company_id] : sel, l: `Retenciones · ${r.partner}` }}>{r.invoice}</Drill></td>
+                      <td>{fD(r.invoice_date)}</td>
+                      <td className="n">{e2(r.amount)}</td>
+                      <td>{r.return_date ? <>{fD(r.return_date)}{r.overdue && <> <span className="chip ret-o">vencida</span></>}</> : <span className="chip ret-o">pendiente</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Tbl>
+          </div>
+        )}
 
         <div className="card">
           <h2><span className="ic" style={{ background: 'var(--accent-soft)', color: C.accent }}>▥</span>Cobros y pagos registrados por mes <small>últimos 24 meses · pagos publicados en Odoo</small><SaberMas id="c_cobpag" /></h2>

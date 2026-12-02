@@ -91,11 +91,12 @@ export default function PrevisionTesoreriaPage() {
 
     // Cascada
     const steps: [string, number, string][] = [['Saldo hoy', T.ini, 'total'], ['Cobros', tot('cobro'), 'cobro'], ['Pagos', tot('pago'), 'pago'], ['Ajustes', tot('ajuste'), 'ajuste']];
+    if (t.ret) steps.push(['Retenciones', tot('ret'), 'ret']);
     if (t.est) steps.push(['Estimación', tot('estim'), 'estim']);
     steps.push(['Saldo final', T.fin, 'total']);
     let run = 0;
     const wd: [number, number][] = [], wc: string[] = [];
-    const catColor: Record<string, string> = { cobro: C.cobro, pago: C.pago, ajuste: C.ajuste, estim: C.estim };
+    const catColor: Record<string, string> = { cobro: C.cobro, pago: C.pago, ajuste: C.ajuste, estim: C.estim, ret: C.ret };
     for (const [, v, k] of steps) {
       if (k === 'total') { wd.push([0, v]); run = v; wc.push(v < 0 ? C.neg : C.accent); }
       else { wd.push([run, run + v]); run += v; wc.push(catColor[k]); }
@@ -107,19 +108,20 @@ export default function PrevisionTesoreriaPage() {
       const s = steps[c.dataIndex];
       return ` ${s[2] === 'total' ? e0(c.raw[1]) : `${s[1] >= 0 ? '+' : ''}${e0(s[1])}`}`;
     };
-    // Pulsar una barra abre los apuntes que la forman (Ajustes: baja a su tabla, no son apuntes)
+    // Pulsar una barra abre los apuntes que la forman (Ajustes y Retenciones: bajan a su tabla)
     const jids = journals.map((j) => j.id);
-    const waterSpec = (k: string): AccountingDrillSpec | 'adj' | null => {
+    const waterSpec = (k: string): AccountingDrillSpec | 'adj' | 'ret' | null => {
       if (k === 'Saldo hoy') return { t: 'treasury', j: jids, c: sel, l: 'Saldo hoy (bancos y caja)' };
       if (k === 'Cobros') return { t: 'sched', dir: 'in', to: end, j: jids, c: sel, l: `Cobros programados hasta ${fD(end)}` };
       if (k === 'Pagos') return { t: 'sched', dir: 'out', to: end, j: jids, c: sel, l: `Pagos programados hasta ${fD(end)}` };
       if (k === 'Estimación') return { t: 'estim', c: sel, l: 'Facturas pendientes no vencidas (base de la estimación)' };
       if (k === 'Ajustes') return 'adj';
+      if (k === 'Retenciones') return 'ret';
       return null;
     };
     ow.onClick = (_e: unknown, els: { index: number }[]) => {
       const sp = els[0] ? waterSpec(steps[els[0].index]?.[0] ?? '') : null;
-      if (sp === 'adj') document.getElementById('ajustes-periodo')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (sp === 'adj' || sp === 'ret') document.getElementById(sp === 'adj' ? 'ajustes-periodo' : 'retenciones')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       else if (sp) router.push(drillHref(sp));
     };
     ow.onHover = (e: { native?: { target?: EventTarget | null } }, els: { index: number }[]) => {
@@ -181,16 +183,16 @@ export default function PrevisionTesoreriaPage() {
     const line = { type: 'line', data: { labels: T.labels, datasets: ds }, options: baseOpts(), plugins: [zeroLine] };
 
     // Meses
-    const months = new Map<string, { cobro: number; pago: number; ajuste: number; estim: number }>();
+    const months = new Map<string, { cobro: number; pago: number; ajuste: number; estim: number; ret: number }>();
     for (let k = today.slice(0, 7); k <= end.slice(0, 7);) {
-      months.set(k, { cobro: 0, pago: 0, ajuste: 0, estim: 0 });
+      months.set(k, { cobro: 0, pago: 0, ajuste: 0, estim: 0, ret: 0 });
       const y = Number(k.slice(0, 4)), m = Number(k.slice(5, 7));
       k = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
     }
     movs.forEach((m) => { const r = months.get(m.date.slice(0, 7)); if (r) r[m.origin] += m.amount; });
     const mk = Array.from(months.keys());
     let sal = T.ini;
-    const rows = mk.map((k) => { const r = months.get(k)!; const si = sal; sal += r.cobro + r.pago + r.ajuste + r.estim; return { k, ...r, si, sf: sal }; });
+    const rows = mk.map((k) => { const r = months.get(k)!; const si = sal; sal += r.cobro + r.pago + r.ajuste + r.estim + r.ret; return { k, ...r, si, sf: sal }; });
     const om = baseOpts(); om.scales.x.stacked = true; om.scales.y.stacked = true;
     // Al pasar o pulsar sobre un mes, el tooltip acaba con el balance del mes (cobros + pagos + ajustes + estimación)
     om.plugins.tooltip.callbacks.footer = (items: { dataIndex: number }[]) => {
@@ -208,7 +210,15 @@ export default function PrevisionTesoreriaPage() {
       { type: 'bar', label: 'Estimación', data: rows.map((r) => r.estim), backgroundColor: C.estim, maxBarThickness: 30, borderRadius: 3, stack: 's', order: 1 },
       { type: 'bar', label: 'Pagos', data: rows.map((r) => r.pago), backgroundColor: C.pago, maxBarThickness: 30, borderRadius: 3, stack: 's', order: 1 },
       { type: 'bar', label: 'Ajustes', data: rows.map((r) => r.ajuste), backgroundColor: C.ajuste, maxBarThickness: 30, borderRadius: 3, stack: 's', order: 1 },
+      { type: 'bar', label: 'Retenciones', data: rows.map((r) => r.ret), backgroundColor: C.ret, maxBarThickness: 30, borderRadius: 3, stack: 's', order: 1 },
     ] }, options: om, plugins: [zeroLine] };
+
+    // Retenciones de garantía: con fecha prevista (en la previsión si está activa) y de clientes sin fecha (aparte)
+    const retItems = (data.retention_items ?? []).filter((r) => r.amount);
+    const retUndated = retItems.filter((r) => !r.return_date);
+    const retDated = retItems.filter((r) => r.return_date).sort((a, b) => (a.return_date! < b.return_date! ? -1 : 1));
+    const retIn = retDated.filter((r) => r.return_date! <= end);
+    const sumRet = (rs: typeof retItems, kind: string) => rs.filter((r) => r.kind === kind).reduce((s, r) => s + r.amount, 0);
 
     // Próximos 30 días
     const lim = toIso(t0 + 30 * DAY);
@@ -216,7 +226,7 @@ export default function PrevisionTesoreriaPage() {
     const prox = movs.filter((m) => m.date <= lim && m.origin !== 'estim').map((m) => { acc += m.amount; return { ...m, acc }; });
 
     return {
-      today, end, title, movs, journals, T, water, nets, mxAbs, weeks, monthLabels, byDay, line, lineLegend, mes, rows, prox,
+      today, end, title, movs, journals, T, water, retUndated, retDated, retIn, sumRet, nets, mxAbs, weeks, monthLabels, byDay, line, lineLegend, mes, rows, prox,
       daysToNeg: T.neg ? Math.round((toTime(T.neg) - t0) / DAY) : 0,
     };
   }, [data, horizonDate, t, lineBy, router]);
@@ -245,6 +255,7 @@ export default function PrevisionTesoreriaPage() {
               <Toggle checked={t.adj} onChange={() => setT({ adj: !t.adj })} label="Ajustes de periodo" color={C.ajuste} />
               <Toggle checked={t.cob} onChange={() => setT({ cob: !t.cob })} label="Cobros programados" color={C.cobro} />
               <Toggle checked={t.pag} onChange={() => setT({ pag: !t.pag })} label="Pagos programados" color={C.pago} />
+              <Toggle checked={t.ret} onChange={() => setT({ ret: !t.ret })} label="Devolución de retenciones de garantía" color={C.ret} />
               <Toggle checked={t.est} onChange={() => setT({ est: !t.est })} label="Estimar cobro/pago de facturas pendientes no vencidas" color={C.estim} />
               <Toggle checked={t.cart} onChange={() => setT({ cart: !t.cart })} label="Incluir cuentas de cartera de inversión" color={C.accent} />
             </div>
@@ -252,7 +263,7 @@ export default function PrevisionTesoreriaPage() {
               <Toggle radio checked={t.base === 'book'} onChange={() => setT({ base: 'book' })} label="Partir del saldo contable" color={C.ink} />
               <Toggle radio checked={t.base === 'statement'} onChange={() => setT({ base: 'statement' })} label="Partir del último estado de cuenta" color={C.ink} />
             </div>
-            <div className="note">Cobros y pagos programados: pagos de Odoo con fecha igual o posterior a hoy (pagarés y confirming). Ajustes de periodo: los de Contabilidad › Previsión de Tesorería de Odoo y los asientos recurrentes. La estimación reparte el importe pendiente no vencido de facturas a partes iguales en los días laborables de los próximos 60 días.</div>
+            <div className="note">Cobros y pagos programados: pagos de Odoo con fecha igual o posterior a hoy (pagarés y confirming). Ajustes de periodo: los de Contabilidad › Previsión de Tesorería de Odoo y los asientos recurrentes. La estimación reparte el importe pendiente no vencido de facturas (sin las retenciones de garantía) a partes iguales en los días laborables de los próximos 60 días. Retenciones: las de clientes se cobran en la Fecha Fin de Garantía del proyecto y las de proveedores se pagan un año después de la factura; si la fecha ya pasó, se sitúan hoy como vencidas.</div>
           </div>
 
           {calc.T.neg ? (
@@ -308,7 +319,7 @@ export default function PrevisionTesoreriaPage() {
             <h2>Entradas y salidas por mes<SaberMas id="p_mes" /></h2>
             <div className="legend">
               <span style={{ '--c': C.cobro } as CSSProperties}>Cobros</span><span style={{ '--c': C.pago } as CSSProperties}>Pagos</span>
-              <span style={{ '--c': C.ajuste } as CSSProperties}>Ajustes de periodo</span><span style={{ '--c': C.estim } as CSSProperties}>Estimación</span>
+              <span style={{ '--c': C.ajuste } as CSSProperties}>Ajustes de periodo</span><span style={{ '--c': C.ret } as CSSProperties}>Retenciones</span><span style={{ '--c': C.estim } as CSSProperties}>Estimación</span>
               <span className="ln" style={{ '--c': C.ink } as CSSProperties}>Saldo a fin de mes</span>
             </div>
             <ChartCanvas config={calc.mes} />
@@ -319,13 +330,14 @@ export default function PrevisionTesoreriaPage() {
               <h2>Resumen mensual<SaberMas id="p_resumen" /></h2>
               <Tbl name="Resumen mensual" className="tbl scroll">
                 <table>
-                  <thead><tr><th>Mes</th><th className="n">Saldo inicial</th><th className="n">Cobros</th><th className="n">Pagos</th><th className="n">Ajustes</th>{t.est && <th className="n">Estimación</th>}<th className="n">Saldo final</th></tr></thead>
+                  <thead><tr><th>Mes</th><th className="n">Saldo inicial</th><th className="n">Cobros</th><th className="n">Pagos</th><th className="n">Ajustes</th>{t.ret && <th className="n">Retenciones</th>}{t.est && <th className="n">Estimación</th>}<th className="n">Saldo final</th></tr></thead>
                   <tbody>
                     {calc.rows.map((r) => (
                       <tr key={r.k}>
                         <td><b>{fM(r.k)}</b></td>
                         <td className={`n ${r.si < 0 ? 'neg' : ''}`}>{e0(r.si)}</td>
                         <td className="n pos">{e0(r.cobro)}</td><td className="n">{e0(r.pago)}</td><td className="n">{e0(r.ajuste)}</td>
+                        {t.ret && <td className="n">{e0(r.ret)}</td>}
                         {t.est && <td className="n">{e0(r.estim)}</td>}
                         <td className={`n ${r.sf < 0 ? 'neg' : ''}`}><b>{e0(r.sf)}</b></td>
                       </tr>
@@ -353,6 +365,55 @@ export default function PrevisionTesoreriaPage() {
                   </tbody>
                 </table>
               </Tbl>
+            </div>
+          </div>
+
+          <div className="card" id="retenciones" style={{ scrollMarginTop: 80, borderTop: `4px solid ${C.ret}` }}>
+            <h2><span className="ic" style={{ background: 'var(--ret-bg)', color: C.ret }}>⧗</span>Retenciones de garantía <small>no son deuda: se devuelven en su fecha prevista</small><SaberMas id="p_retenciones" /></h2>
+            <div className="grid k3">
+              <div className="kpi"><div className="lbl">Retenciones sin fecha de devolución</div><div className="val" style={{ color: C.ret }}>{e2(calc.sumRet(calc.retUndated, 'customers'))}</div><div className="sub">{calc.retUndated.length} {calc.retUndated.length === 1 ? 'factura' : 'facturas'} de clientes cuyo proyecto aún no tiene Fecha Fin de Garantía · no se colocan en ninguna fecha</div></div>
+              <div className="kpi"><div className="lbl">Cobros previstos por retenciones</div><div className="val pos">{e2(calc.sumRet(calc.retIn, 'customers'))}</div><div className="sub">clientes, hasta {fD(calc.end)}{t.ret ? '' : ' · desactivado en la previsión'}</div></div>
+              <div className="kpi"><div className="lbl">Pagos previstos por retenciones</div><div className="val neg">{e2(-calc.sumRet(calc.retIn, 'suppliers'))}</div><div className="sub">proveedores, hasta {fD(calc.end)}{t.ret ? '' : ' · desactivado en la previsión'}</div></div>
+            </div>
+            <div className="grid k2">
+              <div>
+                <h3 className="note" style={{ margin: '4px 0 6px', fontWeight: 800 }}>Retenciones sin fecha de devolución</h3>
+                <Tbl name="Retenciones sin fecha de devolución" className="tbl scroll" style={{ maxHeight: 320 }}>
+                  <table>
+                    <thead><tr><th>Proyecto</th><th>Cliente</th><th>Factura</th><th>Fecha factura</th><th className="n">Importe retenido</th><th>Devolución</th></tr></thead>
+                    <tbody>
+                      {calc.retUndated.length === 0 && <tr><td colSpan={6} className="muted">Todas las retenciones de clientes tienen fecha prevista.</td></tr>}
+                      {calc.retUndated.map((r) => (
+                        <tr key={r.move_id}>
+                          <td>{companies.length > 1 && r.company_id ? <><span className="ctag" style={tagStyle(r.company_id)}>{shortOf(r.company_id)}</span> </> : null}{r.project || '—'}</td>
+                          <td>{r.partner}</td><td>{r.invoice}</td><td>{fD(r.invoice_date)}</td>
+                          <td className="n">{e2(r.amount)}</td><td><span className="chip ret-o">pendiente</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    {calc.retUndated.length > 0 && <tfoot><tr><td colSpan={4}><b>Total</b></td><td className="n"><b>{e2(calc.sumRet(calc.retUndated, 'customers'))}</b></td><td /></tr></tfoot>}
+                  </table>
+                </Tbl>
+              </div>
+              <div>
+                <h3 className="note" style={{ margin: '4px 0 6px', fontWeight: 800 }}>Retenciones con fecha prevista</h3>
+                <Tbl name="Retenciones con fecha prevista" className="tbl scroll" style={{ maxHeight: 320 }}>
+                  <table>
+                    <thead><tr><th>Fecha prevista</th><th>Tipo</th><th>Proyecto</th><th>Cliente / proveedor</th><th>Factura</th><th className="n">Importe</th></tr></thead>
+                    <tbody>
+                      {calc.retDated.length === 0 && <tr><td colSpan={6} className="muted">Sin retenciones con fecha prevista.</td></tr>}
+                      {calc.retDated.map((r) => (
+                        <tr key={r.move_id} className={r.return_date! > calc.end ? 'muted' : ''}>
+                          <td>{fD(r.return_date)}{r.overdue && <> <span className="chip ret-o">vencida</span></>}</td>
+                          <td><span className="chip ret">{r.kind === 'customers' ? 'Cobro retención' : 'Pago retención'}</span></td>
+                          <td>{r.project || '—'}</td><td>{r.partner}</td><td>{r.invoice}</td>
+                          <td className={`n ${r.kind === 'suppliers' ? 'neg' : ''}`}>{e2(r.kind === 'customers' ? r.amount : -r.amount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </Tbl>
+              </div>
             </div>
           </div>
 

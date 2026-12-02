@@ -6,7 +6,7 @@ import { getToken } from '@/lib/auth';
 import { afCalc, periodLabel, Series } from '@/lib/financialAnalysis';
 import { useCompanySelection } from '../components/AccountingUi';
 import Shell from '../components/cuadro/Shell';
-import { e0 } from '../components/cuadro/lib';
+import { e0, e2 } from '../components/cuadro/lib';
 import {
   AfDrillCtx, BalanceTab, CuentasTab, ExplotacionTab, GraficosTab, MasasTab, OriAplTab, Ratios1Tab, Ratios2Tab, ResumenTab,
   UmbralTab, ValorAnadidoTab,
@@ -174,6 +174,9 @@ export default function AnalisisFinancieroPage() {
           {data.partial_last_year && (
             <div className="afbanner"><span className="sp"><b>Ejercicio en curso.</b> {r.y[r.y.length - 1]} llega hasta hoy ({r.dias[r.dias.length - 1]} días del periodo) y los ratios usan esos días.</span></div>
           )}
+          {data.retentions && (data.retentions.customers.total || data.retentions.suppliers.total) ? (
+            <div className="afbanner"><span className="sp"><b>Retenciones de garantía pendientes hoy (informativo):</b> clientes {e2(data.retentions.customers.total)} · proveedores {e2(data.retentions.suppliers.total)}. Siguen dentro de los saldos de clientes y proveedores del balance para que cuadre con la contabilidad; en Contabilidad y deuda se separan de la deuda.</span></div>
+          ) : null}
           {sel.length > 1 && (
             <div className="afbanner"><span className="sp"><b>Vista de grupo.</b> Suma simple de las compañías seleccionadas, sin eliminar operaciones entre ellas.</span></div>
           )}

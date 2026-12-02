@@ -5,7 +5,7 @@
   --band:#0f2e36; --band-ink:#e9f3f4; --band-muted:#9fbcc1;
   --cS:#0e8a7e; --cG:#6d4bc3; --cS-soft:rgba(14,138,126,.13); --cG-soft:rgba(109,75,195,.13);
   --accent:#0e8a7e; --accent-soft:rgba(14,138,126,.15);
-  --cobro:#1f9d55; --pago:#e0583a; --ajuste:#d99a1e; --estim:#7a8fa0;
+  --cobro:#1f9d55; --pago:#e0583a; --ajuste:#d99a1e; --estim:#7a8fa0; --ret:#8a46a3; --ret-bg:#f3e8f7;
   --pos:#1b8a4b; --neg:#c73a2b; --warn:#b97800; --pos-bg:#e1f4e8; --neg-bg:#fbe5e1; --warn-bg:#fbf0d9;
   --font-ui:var(--font-manrope),system-ui,-apple-system,"Segoe UI",sans-serif;
   --font-num:var(--font-plex-mono),ui-monospace,"SFMono-Regular",Menlo,monospace;
@@ -75,6 +75,8 @@
 .cf .chip.pago{background:var(--pago)}
 .cf .chip.ajuste{background:var(--ajuste)}
 .cf .chip.estim{background:var(--estim)}
+.cf .chip.ret{background:var(--ret)}
+.cf .chip.ret-o{background:transparent;color:var(--ret);border:1px solid var(--ret)}
 .cf .ctag{font-size:11px;font-weight:800;padding:1px 8px;border-radius:6px;white-space:nowrap}
 .cf .ctag.S{background:var(--cS-soft);color:var(--cS)}
 .cf .ctag.G{background:var(--cG-soft);color:var(--cG)}

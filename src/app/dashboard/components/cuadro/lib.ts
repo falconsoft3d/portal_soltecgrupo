@@ -7,7 +7,7 @@ import type { Plugin } from 'chart.js';
 export const C = {
   bg: '#eef2f4', surface: '#ffffff', surface2: '#f3f6f8', ink: '#13232b', muted: '#5d6d75', line: '#dbe2e6',
   cS: '#0e8a7e', cG: '#6d4bc3', accent: '#0e8a7e',
-  cobro: '#1f9d55', pago: '#e0583a', ajuste: '#d99a1e', estim: '#7a8fa0',
+  cobro: '#1f9d55', pago: '#e0583a', ajuste: '#d99a1e', estim: '#7a8fa0', ret: '#8a46a3',
   pos: '#1b8a4b', neg: '#c73a2b', warn: '#b97800',
 };
 
