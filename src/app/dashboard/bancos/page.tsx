@@ -36,7 +36,7 @@ const shortName = (n: string) => n.replace(/^TARJETA /i, 'TARJ. ').replace(/^EFE
 export default function BancosPage() {
   const [selected, setSelected] = useCompanySelection();
   const [horizonDate, setHorizonDate] = useHorizonDate();
-  const [t] = useToggles();
+  const [t, setT] = useToggles();
   const [data, setData] = useState<AccountingForecastResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -66,6 +66,9 @@ export default function BancosPage() {
     // En Bancos se ven todos los diarios (también los de cartera)
     const tb = { ...t, cart: true };
     const movs = movimientos(data, tb, end);
+    // Devoluciones de retenciones de garantía en el horizonte (estén incluidas o no)
+    const retMovs = (tb.ret ? movs : movimientos(data, { ...tb, ret: true }, end)).filter((m) => m.origin === 'ret');
+    const ret = { n: retMovs.length, cobros: retMovs.reduce((s, m) => s + Math.max(0, m.amount), 0), pagos: retMovs.reduce((s, m) => s + Math.min(0, m.amount), 0) };
     const banks = data.journals ?? [];
     const ser = new Map<number, Serie>(banks.map((b) => [b.id, serie(movs.filter((m) => m.journal_id === b.id), [b], tb, today, end)]));
     const { ui } = fonts();
@@ -90,7 +93,7 @@ export default function BancosPage() {
     oq.plugins.tooltip.callbacks.label = (c: { parsed: { x: number } }) => ` ${c.parsed.x} artículos por conciliar`;
     const conc = { type: 'bar', data: { labels: cc.map((b) => b.name), datasets: [{ data: cc.map((b) => b.pending_count), backgroundColor: cc.map((b) => (b.pending_count >= 10 ? C.neg : b.pending_count >= 5 ? C.warn : C.pos)), borderRadius: 5, barThickness: 16 }] }, options: oq };
 
-    return { today, end, tb, movs, banks, ser, cmp, conc, hasConc: cc.length > 0 };
+    return { today, end, tb, movs, banks, ser, cmp, conc, hasConc: cc.length > 0, ret };
   }, [data, horizonDate, t, router]);
 
   const companies = data?.companies ?? [];
@@ -114,6 +117,20 @@ export default function BancosPage() {
       onHorizonEnd={setHorizonDate} loading={loading && !!data} error={error}>
       {loading && !data ? <div className="empty">Cargando…</div> : calc && (
         <section className="panel">
+          <div className="card" style={{ gap: 6 }}>
+            <div className="toggles" style={{ alignItems: 'center' }}>
+              <label className="tg" style={{ '--c': C.ret } as CSSProperties}>
+                <input type="checkbox" checked={t.ret} onChange={() => setT({ ret: !t.ret })} />
+                <span className="sw" />Incluir devolución de retenciones de garantía
+              </label>
+              <SaberMas id="b_ret" />
+              <span className="muted" style={{ fontSize: 12 }}>
+                {calc.ret.n
+                  ? `${calc.ret.n} ${calc.ret.n === 1 ? 'devolución prevista' : 'devoluciones previstas'} hasta ${fD(calc.end)}: cobros ${e2(calc.ret.cobros)} · pagos ${e2(calc.ret.pagos)}${t.ret ? '' : ' (no incluidas)'}`
+                  : `Sin devoluciones de retenciones con fecha hasta ${fD(calc.end)}.`}
+              </span>
+            </div>
+          </div>
           <div className="grid k2">
             <div className="card">
               <h2>Saldo contable frente a último estado de cuenta <small>la diferencia suele ser lo pendiente de conciliar</small><SaberMas id="b_cmp" /></h2>

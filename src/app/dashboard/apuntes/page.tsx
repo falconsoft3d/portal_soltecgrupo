@@ -3,7 +3,7 @@
 import { CSSProperties, Fragment, ReactNode, Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { apiAccountingMoveLines, AccountingDrillSpec, AccountingMoveLine, AccountingMoveLineGroup, AccountingMoveLinesResponse, AccountingMoveLinesScope } from '@/lib/api';
+import { apiAccountingMoveLines, AccountingDrillSpec, AccountingMoveLine, AccountingMoveLineDim, AccountingMoveLineGroup, AccountingMoveLinesResponse } from '@/lib/api';
 import { getToken } from '@/lib/auth';
 import { useCompanySelection } from '../components/AccountingUi';
 import Shell from '../components/cuadro/Shell';
@@ -15,7 +15,7 @@ import { SaberMas } from '../components/cuadro/info';
 const PAGE = 100;
 
 type Free = Extract<AccountingDrillSpec, { t: 'free' }>;
-/** Nodo desplegado del árbol compañía → cuenta → contacto: subgrupos o apuntes. */
+/** Nodo desplegado del árbol de agrupación: subgrupos o apuntes. */
 type TreeNode = { loading: boolean; subs?: AccountingMoveLineGroup[]; lines?: AccountingMoveLine[]; count?: number };
 type Totals = { count: number; debit: number; credit: number; balance: number; residual: number };
 
@@ -37,7 +37,42 @@ function GroupRow({ level, label, t, open, isDebt, onClick }: {
     </tr>
   );
 }
+/** Vista antigua (sí/no agrupar por compañía → cuenta → contacto). Se lee solo para migrar. */
 const GROUPED_KEY = 'portal_cf_apuntes_grouped_v1';
+/** Agrupaciones activas, en el orden en que se activaron. */
+const GROUP_BY_KEY = 'portal_cf_apuntes_groupby_v2';
+const DIMS: { k: AccountingMoveLineDim; label: string; one: string; many: string }[] = [
+  { k: 'company', label: 'Compañía', one: 'compañía', many: 'compañías' },
+  { k: 'account', label: 'Cuenta', one: 'cuenta', many: 'cuentas' },
+  { k: 'partner', label: 'Contacto', one: 'contacto', many: 'contactos' },
+  { k: 'month', label: 'Mes', one: 'mes', many: 'meses' },
+];
+const DIM = Object.fromEntries(DIMS.map((d) => [d.k, d])) as Record<AccountingMoveLineDim, (typeof DIMS)[number]>;
+const DEFAULT_GROUP_BY: AccountingMoveLineDim[] = ['company', 'account', 'partner'];
+
+function readGroupBy(): AccountingMoveLineDim[] {
+  if (typeof window === 'undefined') return DEFAULT_GROUP_BY;
+  try {
+    const raw = localStorage.getItem(GROUP_BY_KEY);
+    if (raw) {
+      const v: unknown = JSON.parse(raw);
+      if (Array.isArray(v)) return v.filter((d, i): d is AccountingMoveLineDim => d in DIM && v.indexOf(d) === i);
+    }
+    if (localStorage.getItem(GROUPED_KEY) === 'false') return [];
+  } catch { /* sin almacenamiento */ }
+  return DEFAULT_GROUP_BY;
+}
+
+/** Clave de nodo «company:1|month:2026-03» → filtros { company: 1, month: '2026-03' }. */
+function pathOf(key: string): Partial<Record<AccountingMoveLineDim, number | string>> {
+  if (!key) return {};
+  return Object.fromEntries(key.split('|').map((part) => {
+    const i = part.indexOf(':');
+    const dim = part.slice(0, i) as AccountingMoveLineDim;
+    const val = part.slice(i + 1);
+    return [dim, dim === 'month' ? val : Number(val)];
+  }));
+}
 
 /** Fila de un apunte. */
 function LineRow({ l, isDebt, odoo, level = 0 }: { l: AccountingMoveLine; isDebt: boolean; odoo: string; level?: number }) {
@@ -80,40 +115,41 @@ function ApuntesInner() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
-  // Vista agrupada por compañía (por defecto) y grupos desplegados
-  const [grouped, setGroupedState] = useState<boolean>(() => {
-    try { return typeof window === 'undefined' || localStorage.getItem(GROUPED_KEY) !== 'false'; } catch { return true; }
-  });
-  const setGrouped = (v: boolean) => { setGroupedState(v); try { localStorage.setItem(GROUPED_KEY, String(v)); } catch { /* sin almacenamiento */ } };
+  // Agrupaciones activas (compañía, cuenta, contacto, mes) en el orden en que se pulsaron, y grupos desplegados
+  const [groupBy, setGroupByState] = useState<AccountingMoveLineDim[]>(readGroupBy);
+  const grouped = groupBy.length > 0;
+  const groupByKey = groupBy.join(',');
+  const toggleDim = (dim: AccountingMoveLineDim) => {
+    const next = groupBy.includes(dim) ? groupBy.filter((d) => d !== dim) : [...groupBy, dim];
+    setGroupByState(next);
+    if (next[0] !== groupBy[0]) setLoading(true);
+    try { localStorage.setItem(GROUP_BY_KEY, JSON.stringify(next)); } catch { /* sin almacenamiento */ }
+  };
   const [expanded, setExpanded] = useState<{ qk: string; map: Record<string, TreeNode> }>({ qk: '', map: {} });
 
   const specKey = JSON.stringify(spec);
-  const qk = `${specKey}|${selected.join(',')}`;
+  const qk = `${specKey}|${selected.join(',')}|${groupByKey}`;
   const expMap = expanded.qk === qk ? expanded.map : {};
 
-  // Árbol: clave «c:ID», «c:ID|a:ID» o «c:ID|a:ID|p:ID»
+  // Árbol: clave con los filtros de cada nivel, p. ej. «company:1», «company:1|month:2026-03»
   const setNode = (key: string, node: TreeNode | null) => setExpanded((e) => {
     const map = { ...(e.qk === qk ? e.map : {}) };
     if (node) map[key] = node; else delete map[key];
     return { qk, map };
   });
-  const scopeOf = (key: string): AccountingMoveLinesScope => {
-    const parts = Object.fromEntries(key.split('|').map((x) => x.split(':')));
-    return { only_company: Number(parts.c), ...(parts.a ? { only_account: Number(parts.a) } : {}), ...(parts.p !== undefined ? { only_partner: Number(parts.p) } : {}) };
-  };
   const loadNode = async (key: string, more = false) => {
     const token = getToken();
     if (!token) return;
-    const depth = key.split('|').length; // 1 compañía, 2 cuenta, 3 contacto
+    const depth = key.split('|').length; // niveles ya fijados por los antepasados
     const prev = expMap[key];
-    const scope = scopeOf(key);
+    const path = pathOf(key);
     setNode(key, { ...(prev ?? {}), loading: true });
-    if (depth < 3) {
-      const res = await apiAccountingMoveLines(token, spec, drill ? [] : selected, 0, 0, { ...scope, group_by: depth === 1 ? 'account' : 'partner' });
+    if (depth < groupBy.length) {
+      const res = await apiAccountingMoveLines(token, spec, drill ? [] : selected, 0, 0, { path, group_by: groupBy[depth] });
       setNode(key, { loading: false, subs: res.subgroups ?? [] });
     } else {
       const from = more && prev?.lines ? prev.lines.length : 0;
-      const res = await apiAccountingMoveLines(token, spec, drill ? [] : selected, from, PAGE, scope);
+      const res = await apiAccountingMoveLines(token, spec, drill ? [] : selected, from, PAGE, { path });
       setNode(key, { loading: false, lines: [...(more && prev?.lines ? prev.lines : []), ...(res.lines ?? [])], count: res.count ?? 0 });
     }
   };
@@ -129,6 +165,21 @@ function ApuntesInner() {
     }
   };
 
+  /** Filas de un nivel de grupos (level = profundidad; su dimensión es groupBy[level]). */
+  const renderGroups = (parent: string, subs: AccountingMoveLineGroup[], level: number): ReactNode => {
+    const dim = groupBy[level];
+    return subs.map((sg) => {
+      const child = `${parent ? `${parent}|` : ''}${dim}:${sg.id}`;
+      const label = dim === 'company' && typeof sg.id === 'number' && sg.id ? companyFull(sg.id) : sg.name;
+      return (
+        <Fragment key={child}>
+          <GroupRow level={level} label={label} t={sg} open={!!expMap[child]} isDebt={isDebt} onClick={() => toggleNode(child)} />
+          {renderNode(child, level + 1)}
+        </Fragment>
+      );
+    });
+  };
+
   /** Filas desplegadas bajo un nodo del árbol. */
   const renderNode = (key: string, level: number): ReactNode => {
     const node = expMap[key];
@@ -136,17 +187,7 @@ function ApuntesInner() {
     if (node.loading && !node.subs && !node.lines) {
       return <tr className="ml-sub"><td colSpan={isDebt ? 11 : 9} style={{ paddingLeft: 11 + level * 22 }} className="muted">Cargando…</td></tr>;
     }
-    if (node.subs) {
-      return node.subs.map((sg) => {
-        const child = `${key}|${level === 1 ? 'a' : 'p'}:${sg.id}`;
-        return (
-          <Fragment key={child}>
-            <GroupRow level={level} label={sg.name} t={sg} open={!!expMap[child]} isDebt={isDebt} onClick={() => toggleNode(child)} />
-            {renderNode(child, level + 1)}
-          </Fragment>
-        );
-      });
-    }
+    if (node.subs) return renderGroups(key, node.subs, level);
     const ls = node.lines ?? [];
     return (
       <>
@@ -169,7 +210,7 @@ function ApuntesInner() {
     const token = getToken();
     if (!token) return;
     let cancelled = false;
-    apiAccountingMoveLines(token, spec, drill ? [] : selected, offset, PAGE)
+    apiAccountingMoveLines(token, spec, drill ? [] : selected, offset, PAGE, groupBy[0] ? { root_group: groupBy[0] } : {})
       .then((res) => {
         if (cancelled) return;
         if (res.success) { setData(res); setError(''); }
@@ -179,7 +220,7 @@ function ApuntesInner() {
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [specKey, selected, offset]);
+  }, [specKey, selected, offset, groupBy[0]]);
 
   const changeCompanies = (ids: number[]) => { setLoading(true); setOffset(0); setSelected(ids); };
   const search = () => { setLoading(true); setOffset(0); setFree({ ...form }); };
@@ -198,7 +239,8 @@ function ApuntesInner() {
   const odoo = (data?.odoo_url ?? '').replace(/\/$/, '');
   const companyName = (id: number | false) => data?.companies?.find((c) => c.id === id)?.short ?? '';
   const companyFull = (id: number) => data?.companies?.find((c) => c.id === id)?.name ?? `Compañía ${id}`;
-  const groups = data?.groups ?? [];
+  // Primer nivel del árbol; si la respuesta es de otra agrupación (cambio en curso) se espera a la nueva
+  const rootGroups = (data?.root_group === groupBy[0] ? data?.root_groups : null) ?? [];
   const multi = (data?.selected_company_ids ?? []).length > 1;
 
   const exportXlsx = async () => {
@@ -264,7 +306,7 @@ function ApuntesInner() {
         {loading && !data ? <div className="empty">Cargando…</div> : data?.success && (
           <>
             <div className="grid k4">
-              <div className="card kpi"><div className="lbl">Apuntes <SaberMas id="m_kpis" /></div><div className="val">{count.toLocaleString('es-ES')}</div><div className="sub">{grouped ? 'despliega compañía → cuenta → contacto' : count > PAGE ? `se muestran de ${PAGE} en ${PAGE}` : 'todos en esta página'}</div></div>
+              <div className="card kpi"><div className="lbl">Apuntes <SaberMas id="m_kpis" /></div><div className="val">{count.toLocaleString('es-ES')}</div><div className="sub">{grouped ? `despliega ${groupBy.map((d) => DIM[d].one).join(' → ')}` : count > PAGE ? `se muestran de ${PAGE} en ${PAGE}` : 'todos en esta página'}</div></div>
               <div className="card kpi"><div className="lbl">Debe</div><div className="val">{e2(totals?.debit ?? 0)}</div></div>
               <div className="card kpi"><div className="lbl">Haber</div><div className="val">{e2(totals?.credit ?? 0)}</div></div>
               <div className="card kpi">
@@ -277,13 +319,20 @@ function ApuntesInner() {
             <div className="card">
               <div className="afhead">
                 <h2>Apuntes contables <SaberMas id="m_tabla" /> <small>{!count ? 'sin resultados'
-                  : grouped ? `${groups.length} ${groups.length === 1 ? 'compañía' : 'compañías'} · ${count.toLocaleString('es-ES')} apuntes`
+                  : grouped ? `${rootGroups.length.toLocaleString('es-ES')} ${rootGroups.length === 1 ? DIM[groupBy[0]].one : DIM[groupBy[0]].many} · ${count.toLocaleString('es-ES')} apuntes`
                     : `${offset + 1}–${Math.min(offset + PAGE, count)} de ${count.toLocaleString('es-ES')}`}</small></h2>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <label className="tg" style={{ '--c': 'var(--accent)' } as CSSProperties}>
-                    <input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} />
-                    <span className="sw" />Agrupar por compañía, cuenta y contacto
-                  </label>
+                  <span className="muted" title="El orden de los niveles es el orden en que activas cada agrupación">Agrupar por</span>
+                  {DIMS.map((d) => {
+                    const pos = groupBy.indexOf(d.k);
+                    return (
+                      <label key={d.k} className="tg" style={{ '--c': 'var(--accent)' } as CSSProperties} title={pos >= 0 ? `Nivel ${pos + 1} de la agrupación` : 'Añadir como último nivel'}>
+                        <input type="checkbox" checked={pos >= 0} onChange={() => toggleDim(d.k)} />
+                        <span className="sw" />{d.label}
+                        {pos >= 0 && groupBy.length > 1 && <span className="ml-ord" style={{ marginLeft: 4, fontSize: 11, fontWeight: 700, color: 'var(--accent)' }}>{pos + 1}</span>}
+                      </label>
+                    );
+                  })}
                   <button type="button" className="btn" disabled={!count || exporting} onClick={exportXlsx}>{exporting ? 'Preparando…' : 'Descargar Excel'}</button>
                 </div>
               </div>
@@ -298,15 +347,7 @@ function ApuntesInner() {
                   </thead>
                   <tbody>
                     {count === 0 && <tr><td colSpan={isDebt ? 11 : 9} className="muted">No hay apuntes con este filtro.</td></tr>}
-                    {grouped ? groups.map((g) => {
-                      const key = `c:${g.company_id}`;
-                      return (
-                        <Fragment key={key}>
-                          <GroupRow level={0} label={companyFull(g.company_id)} t={g} open={!!expMap[key]} isDebt={isDebt} onClick={() => toggleNode(key)} />
-                          {renderNode(key, 1)}
-                        </Fragment>
-                      );
-                    }) : lines.map((l) => <LineRow key={l.id} l={l} isDebt={isDebt} odoo={odoo} />)}
+                    {grouped ? renderGroups('', rootGroups, 0) : lines.map((l) => <LineRow key={l.id} l={l} isDebt={isDebt} odoo={odoo} />)}
                   </tbody>
                 </table>
               </div>

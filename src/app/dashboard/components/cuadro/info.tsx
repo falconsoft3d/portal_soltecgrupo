@@ -259,13 +259,19 @@ export const INFO: Record<string, Ficha> = {
   b_prevision: {
     t: 'Previsión del diario',
     que: 'La previsión de tesorería de un solo banco o caja.',
-    calc: 'Parte del saldo del diario y aplica:\n• Cobros y pagos programados en ese diario.\n• Cuotas de los ajustes de periodo cuya cuenta de banco es la de ese diario.\n• Estimación de facturas (si está activa en Previsión), solo en el banco principal de cada compañía.\nPrimer descubierto: el primer día en que el saldo previsto queda por debajo de cero.',
+    calc: 'Parte del saldo del diario y aplica:\n• Cobros y pagos programados en ese diario.\n• Cuotas de los ajustes de periodo cuya cuenta de banco es la de ese diario.\n• Estimación de facturas (si está activa en Previsión), solo en el banco principal de cada compañía.\n• Devolución de retenciones de garantía (si está activado el filtro de arriba), también en el banco principal.\nPrimer descubierto: el primer día en que el saldo previsto queda por debajo de cero.',
     leer: 'Si hay descubierto, conviene traspasar fondos desde otro banco antes de esa fecha.',
+  },
+  b_ret: {
+    t: 'Retenciones de garantía en Bancos',
+    que: 'Decide si la previsión de cada diario cuenta la devolución de las retenciones de garantía.',
+    calc: 'Afecta al minigráfico, saldo final y mínimo de cada tarjeta, a la previsión del diario y a sus movimientos previstos. Las devoluciones van al banco principal de cada compañía, en su fecha prevista (o hoy si ya ha pasado). Las retenciones sin fecha de devolución no entran nunca.\nNo cambia el saldo contable, el último extracto ni lo pendiente de conciliar.',
+    leer: 'Es el mismo interruptor que «Devolución de retenciones de garantía» en Previsión de tesorería: al cambiarlo aquí también cambia allí.',
   },
   b_mov: {
     t: 'Movimientos previstos del diario',
     que: 'La lista de movimientos que se esperan en el diario elegido hasta el final del horizonte.',
-    calc: 'Fecha, tipo (cobro, pago, ajuste o estimación), concepto, importe y saldo acumulado tras cada movimiento.',
+    calc: 'Fecha, tipo (cobro, pago, ajuste, estimación o retención), importe, saldo acumulado tras cada movimiento y concepto.',
     leer: 'Exportable a Excel para cuadrar con el banco.',
   },
 

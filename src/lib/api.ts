@@ -1441,19 +1441,30 @@ export interface AccountingMoveLinesResponse extends ApiResponse {
   totals?: { debit: number; credit: number; balance: number; residual: number };
   lines?: AccountingMoveLine[];
   groups?: { company_id: number; count: number; debit: number; credit: number; balance: number; residual: number }[];
-  /** Subgrupos de una compañía (por cuenta) o de una cuenta (por contacto; id 0 = sin contacto). */
+  /** Subgrupos del nodo pedido (id 0 = sin contacto; en meses, id 'AAAA-MM'). */
   subgroups?: AccountingMoveLineGroup[];
+  /** Primer nivel de la vista agrupada (cuando se pide root_group). */
+  root_groups?: AccountingMoveLineGroup[] | null;
+  root_group?: AccountingMoveLineDim | null;
   journals?: { id: number; name: string; company_id: number }[];
   odoo_url?: string;
 }
 
-export interface AccountingMoveLineGroup { id: number; name: string; count: number; debit: number; credit: number; balance: number; residual: number }
+export interface AccountingMoveLineGroup { id: number | string; name: string; count: number; debit: number; credit: number; balance: number; residual: number }
+
+/** Dimensiones de agrupación de los apuntes. */
+export type AccountingMoveLineDim = 'company' | 'account' | 'partner' | 'month';
 
 export interface AccountingMoveLinesScope {
   only_company?: number;
   only_account?: number;
   only_partner?: number;
-  group_by?: 'account' | 'partner';
+  /** Filtros del nodo desplegado: id de compañía, cuenta o contacto (0 = sin contacto) y mes 'AAAA-MM'. */
+  path?: Partial<Record<AccountingMoveLineDim, number | string>>;
+  /** Siguiente nivel de agrupación bajo `path`. */
+  group_by?: AccountingMoveLineDim;
+  /** Primer nivel de la vista agrupada, devuelto con la página de apuntes. */
+  root_group?: AccountingMoveLineDim;
 }
 
 export const apiAccountingMoveLines = (
