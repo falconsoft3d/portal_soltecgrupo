@@ -190,15 +190,15 @@ export default function BancosPage() {
                 <h2>Movimientos previstos <small>{detail.moves.length} movimientos hasta {fD(calc.end)}</small><SaberMas id="b_mov" /></h2>
                 <Tbl name="Movimientos previstos" className="tbl scroll">
                   <table>
-                    <thead><tr><th>Fecha</th><th>Tipo</th><th>Concepto</th><th className="n">Importe</th><th className="n">Saldo</th></tr></thead>
+                    <thead><tr><th>Fecha</th><th>Tipo</th><th className="n">Importe</th><th className="n">Saldo</th><th>Concepto</th></tr></thead>
                     <tbody>
                       {detail.moves.length === 0 && <tr><td colSpan={5} className="muted">Sin movimientos previstos para este diario.</td></tr>}
                       {detail.moves.map((m, i) => (
                         <tr key={i}>
                           <td>{fD(m.date)}</td><td><span className={`chip ${m.origin}`}>{ORIGIN_LABEL[m.origin]}</span></td>
-                          <td>{m.concept}</td>
                           <td className={`n ${m.amount < 0 ? 'neg' : ''}`}>{e2(m.amount)}</td>
                           <td className={`n ${m.acc < 0 ? 'neg' : ''}`}>{e2(m.acc)}</td>
+                          <td>{m.concept}</td>
                         </tr>
                       ))}
                     </tbody>
