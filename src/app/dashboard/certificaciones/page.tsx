@@ -24,6 +24,7 @@ import {
 } from '@/lib/api';
 import { getToken } from '@/lib/auth';
 import { downloadXlsx } from '../components/cuadro/xlsx';
+import { SortableTh, SortGetters, SortState, nextSort, sortRows } from '../components/SortableTh';
 
 function formatCurrency(value: number): string {
   const sign = value < 0 ? '-' : '';
@@ -41,40 +42,24 @@ function ratioValue(quantity: number, hours: number): number | null {
   return quantity / hours;
 }
 
-function formatRatio(quantity: number, hours: number): string {
-  const v = ratioValue(quantity, hours);
-  return v === null ? '—' : formatQty(v);
-}
 
 function currencyRatioValue(amount: number, hours: number): number | null {
   if (!hours) return null;
   return amount / hours;
 }
 
-function formatCurrencyRatio(amount: number, hours: number): string {
-  const v = currencyRatioValue(amount, hours);
-  return v === null ? '—' : formatCurrency(v);
-}
 
 function projectedQtyValue(periodHours: number, budgetQty: number, hoursPresup: number): number | null {
   if (!hoursPresup) return null;
   return (budgetQty / hoursPresup) * periodHours;
 }
 
-function formatProjectedQty(periodHours: number, budgetQty: number, hoursPresup: number): string {
-  const v = projectedQtyValue(periodHours, budgetQty, hoursPresup);
-  return v === null ? '—' : formatQty(v);
-}
 
 function projectedAmountValue(periodHours: number, budgetQty: number, hoursPresup: number, price: number): number {
   if (!hoursPresup) return 0;
   return (budgetQty / hoursPresup) * periodHours * price;
 }
 
-function formatProjectedAmount(periodHours: number, budgetQty: number, hoursPresup: number, price: number): string {
-  if (!hoursPresup) return '—';
-  return formatCurrency(projectedAmountValue(periodHours, budgetQty, hoursPresup, price));
-}
 
 function progressPercentValue(periodHours: number, budgetQty: number, hoursPresup: number): number | null {
   if (!hoursPresup || !budgetQty) return null;
@@ -82,20 +67,12 @@ function progressPercentValue(periodHours: number, budgetQty: number, hoursPresu
   return (udT / budgetQty) * 100;
 }
 
-function formatProgressPercent(periodHours: number, budgetQty: number, hoursPresup: number): string {
-  const v = progressPercentValue(periodHours, budgetQty, hoursPresup);
-  return v === null ? '—' : `${Math.round(v)}%`;
-}
 
 function realProgressPercentValue(periodQty: number, budgetQty: number): number | null {
   if (!budgetQty) return null;
   return (periodQty / budgetQty) * 100;
 }
 
-function formatRealProgressPercent(periodQty: number, budgetQty: number): string {
-  const v = realProgressPercentValue(periodQty, budgetQty);
-  return v === null ? '—' : `${Math.round(v)}%`;
-}
 
 function deviationPercentValue(realQty: number, periodHours: number, budgetQty: number, hoursPresup: number): number | null {
   if (!hoursPresup) return null;
@@ -104,98 +81,140 @@ function deviationPercentValue(realQty: number, periodHours: number, budgetQty: 
   return ((realQty - udT) / udT) * 100;
 }
 
-function formatDeviationPercent(realQty: number, periodHours: number, budgetQty: number, hoursPresup: number): string {
-  const v = deviationPercentValue(realQty, periodHours, budgetQty, hoursPresup);
-  return v === null ? '—' : `${formatQty(v)}%`;
-}
 
 function aggregateDeviationPercentValue(realTotal: number, teoricalTotal: number): number | null {
   if (!teoricalTotal) return null;
   return ((realTotal - teoricalTotal) / teoricalTotal) * 100;
 }
 
-function formatAggregateDeviationPercent(realTotal: number, teoricalTotal: number): string {
-  const v = aggregateDeviationPercentValue(realTotal, teoricalTotal);
-  return v === null ? '—' : `${formatQty(v)}%`;
+
+type ExportCellType = 'qty' | 'currency' | 'percent';
+
+interface CertTotals {
+  hours_presup: number;
+  hours_ant: number;
+  hours_ori: number;
+  hours_act: number;
+  impPresupTotal: number;
+  eurTAntTotal: number;
+  impAntTotal: number;
+  eurTOriTotal: number;
+  impOriTotal: number;
+  eurTActTotal: number;
+  impActTotal: number;
 }
 
-type ExportCellType = 'text' | 'qty' | 'currency' | 'percent';
+type AmountKey = 'impPresupTotal' | 'eurTAntTotal' | 'impAntTotal' | 'eurTOriTotal' | 'impOriTotal' | 'eurTActTotal' | 'impActTotal';
+type HoursKey = 'hours_ant' | 'hours_ori' | 'hours_act';
 
-interface ExportColumnDef {
+/**
+ * Columnas de la tabla de detalle de una certificación (después de «Capítulo / Partida»).
+ * La pantalla y la exportación a Excel usan esta misma definición, así el Excel sale con
+ * exactamente las columnas visibles y en el mismo orden.
+ */
+interface CertColumn {
+  key: string;
   header: string;
   type: ExportCellType;
-  yellow?: boolean;
+  block: 'base' | ColumnBlock;
+  /** Columna de planificación (teórica, fondo amarillo): se oculta con «Planificación». */
+  theory?: boolean;
+  /** Depende de las horas de mano de obra: se oculta al ocultar la mano de obra. */
+  hours?: boolean;
+  /** Porcentaje que se muestra redondeado a entero. */
+  roundPct?: boolean;
+  /** Cantidad editable en la línea. */
+  edit?: 'quantity_to_cert_o' | 'quantity_to_cert';
+  strong?: boolean;
   borderRight?: boolean;
-  borderLeft?: boolean;
+  line: (l: CertificationLineItem) => number | null;
+  chapter?: (n: ChapterNode) => number;
+  labor?: (r: LaborResourceHours) => number;
+  total?: (t: CertTotals) => number | null;
 }
 
-const EXPORT_COLUMNS: ExportColumnDef[] = [
-  { header: 'Capítulo / Partida', type: 'text' },
-  { header: 'H Presup.', type: 'qty' },
-  { header: 'UD/H', type: 'qty' },
-  { header: 'Eur/H', type: 'currency' },
-  { header: 'Cant. Presup.', type: 'qty' },
-  { header: 'Precio', type: 'currency' },
-  { header: 'Imp. Presup.', type: 'currency', borderRight: true },
-  { header: 'H Ant.', type: 'qty' },
-  { header: 'UD T.', type: 'qty', yellow: true },
-  { header: 'Eur T.', type: 'currency', yellow: true },
-  { header: 'Avance T.', type: 'percent', yellow: true },
-  { header: 'Cant. Ant.', type: 'qty' },
-  { header: 'Imp. Ant.', type: 'currency' },
-  { header: 'Avance R.', type: 'percent' },
-  { header: 'Desvío.', type: 'percent' },
-  { header: 'H Ori.', type: 'qty', borderLeft: true },
-  { header: 'UD T.', type: 'qty', yellow: true },
-  { header: 'Eur T.', type: 'currency', yellow: true },
-  { header: 'Avance T.', type: 'percent', yellow: true },
-  { header: 'Cant. Ori.', type: 'qty' },
-  { header: 'Imp. Ori.', type: 'currency' },
-  { header: 'Avance R.', type: 'percent' },
-  { header: 'Desvío.', type: 'percent' },
-  { header: 'H Act.', type: 'qty', borderLeft: true },
-  { header: 'UD T.', type: 'qty', yellow: true },
-  { header: 'Eur T.', type: 'currency', yellow: true },
-  { header: 'Avance T.', type: 'percent', yellow: true },
-  { header: 'Cant. Act.', type: 'qty' },
-  { header: 'Imp. Act.', type: 'currency' },
-  { header: 'Avance R.', type: 'percent' },
-  { header: 'Desvío.', type: 'percent' },
+function periodColumns(p: {
+  block: ColumnBlock;
+  hours: HoursKey;
+  hLabel: string;
+  cantLabel: string;
+  impLabel: string;
+  qty: (l: CertificationLineItem) => number;
+  amount: (l: CertificationLineItem) => number;
+  eurT: AmountKey;
+  imp: AmountKey;
+  edit?: CertColumn['edit'];
+}): CertColumn[] {
+  const { block } = p;
+  return [
+    { key: `h_${block}`, header: p.hLabel, type: 'qty', block, hours: true, line: (l) => l[p.hours], labor: (r) => r[p.hours], total: (t) => t[p.hours] },
+    { key: `udt_${block}`, header: 'UD T.', type: 'qty', block, theory: true, hours: true, line: (l) => projectedQtyValue(l[p.hours], l.budget_qty, l.hours_presup) },
+    {
+      key: `eurt_${block}`, header: 'Eur T.', type: 'currency', block, theory: true, hours: true,
+      line: (l) => (l.hours_presup ? projectedAmountValue(l[p.hours], l.budget_qty, l.hours_presup, l.sale_price) : null),
+      chapter: (n) => n[p.eurT], total: (t) => t[p.eurT],
+    },
+    { key: `avt_${block}`, header: 'Avance T.', type: 'percent', block, theory: true, hours: true, roundPct: true, line: (l) => progressPercentValue(l[p.hours], l.budget_qty, l.hours_presup) },
+    { key: `cant_${block}`, header: p.cantLabel, type: 'qty', block, edit: p.edit, line: p.qty },
+    { key: `imp_${block}`, header: p.impLabel, type: 'currency', block, strong: block === 'act', line: p.amount, chapter: (n) => n[p.imp], total: (t) => t[p.imp] },
+    // «Avance R.» y «Desvío.» forman parte del análisis de rendimiento de la mano de obra
+    { key: `avr_${block}`, header: 'Avance R.', type: 'percent', block, hours: true, roundPct: true, line: (l) => realProgressPercentValue(p.qty(l), l.budget_qty) },
+    {
+      key: `desv_${block}`, header: 'Desvío.', type: 'percent', block, hours: true,
+      line: (l) => deviationPercentValue(p.qty(l), l[p.hours], l.budget_qty, l.hours_presup),
+      total: (t) => aggregateDeviationPercentValue(t[p.imp], t[p.eurT]),
+    },
+  ];
+}
+
+const CERT_COLUMNS: CertColumn[] = [
+  { key: 'h_presup', header: 'H Presup.', type: 'qty', block: 'base', hours: true, line: (l) => l.hours_presup, labor: (r) => r.hours_presup, total: (t) => t.hours_presup },
+  { key: 'ud_h', header: 'UD/H', type: 'qty', block: 'base', hours: true, line: (l) => ratioValue(l.budget_qty, l.hours_presup) },
+  { key: 'eur_h', header: 'Eur/H', type: 'currency', block: 'base', hours: true, line: (l) => currencyRatioValue(l.amount_budget, l.hours_presup) },
+  { key: 'cant_presup', header: 'Cant. Presup.', type: 'qty', block: 'base', line: (l) => l.budget_qty },
+  { key: 'precio', header: 'Precio', type: 'currency', block: 'base', line: (l) => l.sale_price },
+  {
+    key: 'imp_presup', header: 'Imp. Presup.', type: 'currency', block: 'base', borderRight: true,
+    line: (l) => l.amount_budget, chapter: (n) => n.impPresupTotal, total: (t) => t.impPresupTotal,
+  },
+  ...periodColumns({
+    block: 'ant', hours: 'hours_ant', hLabel: 'H Ant.', cantLabel: 'Cant. Ant.', impLabel: 'Imp. Ant.',
+    qty: (l) => l.qty_acc, amount: (l) => l.imp_ant, eurT: 'eurTAntTotal', imp: 'impAntTotal',
+  }),
+  ...periodColumns({
+    block: 'ori', hours: 'hours_ori', hLabel: 'H Ori.', cantLabel: 'Cant. Ori.', impLabel: 'Imp. Ori.',
+    qty: (l) => l.quantity_to_cert_o, amount: (l) => l.imp_orig, eurT: 'eurTOriTotal', imp: 'impOriTotal', edit: 'quantity_to_cert_o',
+  }),
+  ...periodColumns({
+    block: 'act', hours: 'hours_act', hLabel: 'H Act.', cantLabel: 'Cant. Act.', impLabel: 'Imp. Act.',
+    qty: (l) => l.quantity_to_cert, amount: (l) => l.amount_certif, eurT: 'eurTActTotal', imp: 'impActTotal', edit: 'quantity_to_cert',
+  }),
 ];
 
-const EXPORT_COL = {
-  LABEL: 0,
-  H_PRESUP: 1,
-  UD_H: 2,
-  EUR_H: 3,
-  CANT_PRESUP: 4,
-  PRECIO: 5,
-  IMP_PRESUP: 6,
-  H_ANT: 7,
-  UDT_ANT: 8,
-  EURT_ANT: 9,
-  AVANCET_ANT: 10,
-  CANT_ANT: 11,
-  IMP_ANT: 12,
-  AVANCER_ANT: 13,
-  DESVIO_ANT: 14,
-  H_ORI: 15,
-  UDT_ORI: 16,
-  EURT_ORI: 17,
-  AVANCET_ORI: 18,
-  CANT_ORI: 19,
-  IMP_ORI: 20,
-  AVANCER_ORI: 21,
-  DESVIO_ORI: 22,
-  H_ACT: 23,
-  UDT_ACT: 24,
-  EURT_ACT: 25,
-  AVANCET_ACT: 26,
-  CANT_ACT: 27,
-  IMP_ACT: 28,
-  AVANCER_ACT: 29,
-  DESVIO_ACT: 30,
-} as const;
+/** Texto de una celda numérica tal y como se ve en pantalla («—» si no hay valor). */
+function formatCertCell(col: CertColumn, value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—';
+  if (col.type === 'currency') return formatCurrency(value);
+  if (col.type === 'percent') return col.roundPct ? `${Math.round(value)}%` : `${formatQty(value)}%`;
+  return formatQty(value);
+}
+
+/** Columnas que se ven con los selectores actuales (bloques, planificación y mano de obra). */
+function visibleCertColumns(blocks: Record<ColumnBlock, boolean>, hideTheory: boolean, showLabor: boolean): CertColumn[] {
+  return CERT_COLUMNS.filter((c) =>
+    (c.block === 'base' || blocks[c.block]) && !(c.theory && hideTheory) && !(c.hours && !showLabor));
+}
+
+/** Claves de las columnas que abren un bloque (Origen / Actual) y llevan separador a la izquierda. */
+function blockStartKeys(cols: CertColumn[]): Set<string> {
+  const keys = new Set<string>();
+  const seen = new Set<string>();
+  for (const c of cols) {
+    if ((c.block === 'ori' || c.block === 'act') && !seen.has(c.block)) keys.add(c.key);
+    seen.add(c.block);
+  }
+  return keys;
+}
 
 const EXPORT_FILL_YELLOW: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEFCE8' } };
 const EXPORT_FILL_HEADER: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
@@ -205,33 +224,25 @@ const EXPORT_FILL_CHAPTER: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', f
 const EXPORT_FILL_LABOR: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0F9FF' } };
 const EXPORT_BORDER_COLOR = { argb: 'FFCBD5E1' };
 
-function newExportRowValues(): (number | string | null)[] {
-  return new Array(EXPORT_COLUMNS.length).fill(null);
-}
-
 function setExportCell(
   row: ExcelJS.Row,
-  colIndex: number,
+  colNumber: number,
+  col: CertColumn | null,
   value: number | string | null,
-  fillOverride?: ExcelJS.Fill,
+  opts: { fill?: ExcelJS.Fill; borderLeft?: boolean } = {},
 ) {
-  const def = EXPORT_COLUMNS[colIndex];
-  const cell = row.getCell(colIndex + 1);
-  if (def.type === 'text') {
+  const cell = row.getCell(colNumber);
+  if (!col) {
     if (value !== null) cell.value = value;
   } else {
-    if (value !== null) cell.value = value as number;
-    cell.numFmt = def.type === 'currency' ? '#,##0.00" €"' : def.type === 'percent' ? '0.00"%"' : '#,##0.00';
+    if (typeof value === 'number' && Number.isFinite(value)) cell.value = value;
+    cell.numFmt = col.type === 'currency' ? '#,##0.00" €"' : col.type === 'percent' ? (col.roundPct ? '0"%"' : '0.00"%"') : '#,##0.00';
     cell.alignment = { horizontal: 'right' };
   }
-  const fill = fillOverride ?? (def.yellow ? EXPORT_FILL_YELLOW : undefined);
+  const fill = opts.fill ?? (col?.theory ? EXPORT_FILL_YELLOW : undefined);
   if (fill) cell.fill = fill;
-  if (def.borderRight) {
-    cell.border = { ...cell.border, right: { style: 'medium', color: EXPORT_BORDER_COLOR } };
-  }
-  if (def.borderLeft) {
-    cell.border = { ...cell.border, left: { style: 'medium', color: EXPORT_BORDER_COLOR } };
-  }
+  if (col?.borderRight) cell.border = { ...cell.border, right: { style: 'medium', color: EXPORT_BORDER_COLOR } };
+  if (opts.borderLeft) cell.border = { ...cell.border, left: { style: 'medium', color: EXPORT_BORDER_COLOR } };
 }
 
 function formatStageDate(value: string | false): string {
@@ -421,6 +432,18 @@ function certifiedBetween(items: CertificationItem[], from: string, to: string):
   return items.reduce((sum, c) => (c.state === 'done' && c.certification_date && c.certification_date >= from && c.certification_date <= to ? sum + c.total_certif : sum), 0);
 }
 
+/** Valor de ordenación de cada columna del listado (por certificación). */
+const CERT_LIST_GETTERS: SortGetters<CertificationItem> = {
+  name: (c) => c.name,
+  budget: (c) => c.budget_name,
+  stage: (c) => c.stage_name,
+  date: (c) => c.certification_date || '',
+  percent: (c) => c.percent_certif,
+  total: (c) => c.total_certif,
+  state: (c) => STATE_LABELS[c.state] || c.state,
+  paid: (c) => c.paid_state_name,
+};
+
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const lastDayOfMonth = (y: number, m0: number) => new Date(y, m0 + 1, 0).getDate();
 
@@ -506,6 +529,11 @@ export default function CertificacionesPage() {
     [groupedLines],
   );
 
+  const certTotals: CertTotals = useMemo(() => ({ ...hoursTotals, ...amountTotals }), [hoursTotals, amountTotals]);
+  const visibleCols = useMemo(() => visibleCertColumns(visibleBlocks, hideTheory, showLabor), [visibleBlocks, hideTheory, showLabor]);
+  const blockStarts = useMemo(() => blockStartKeys(visibleCols), [visibleCols]);
+  const totalsLabel = `${showLabor ? 'Total horas' : 'Total'} (${filteredLines.length} partidas)`;
+
   const allChapterKeys = useMemo(() => collectChapterKeys(groupedLines), [groupedLines]);
   const allChaptersExpanded = allChapterKeys.length > 0 && allChapterKeys.every((key) => expandedChapters.has(key));
 
@@ -526,161 +554,67 @@ export default function CertificacionesPage() {
     return node.lines.length + node.children.reduce((s, c) => s + countLines(c), 0);
   }
 
+  /**
+   * Exporta lo que se ve: columnas visibles (bloques, planificación, mano de obra) en el mismo orden,
+   * filas que pasan el filtro activo y líneas de mano de obra solo si se muestran.
+   * Los capítulos plegados se exportan con todas sus partidas (plegar es solo visual).
+   */
   async function handleExportExcel() {
     setIsExporting(true);
     try {
+      const cols = visibleCols;
       const workbook = new ExcelJS.Workbook();
       const sheet = workbook.addWorksheet('Certificación');
-      sheet.columns = EXPORT_COLUMNS.map((def, i) => ({
-        width: i === EXPORT_COL.LABEL ? 42 : 12,
-      }));
+      sheet.columns = [{ width: 42 }, ...cols.map(() => ({ width: 12 }))];
 
-      const totalsValues = newExportRowValues();
-      totalsValues[EXPORT_COL.LABEL] = `Total horas (${filteredLines.length} partidas)`;
-      totalsValues[EXPORT_COL.H_PRESUP] = hoursTotals.hours_presup;
-      totalsValues[EXPORT_COL.IMP_PRESUP] = amountTotals.impPresupTotal;
-      totalsValues[EXPORT_COL.H_ANT] = hoursTotals.hours_ant;
-      totalsValues[EXPORT_COL.EURT_ANT] = amountTotals.eurTAntTotal;
-      totalsValues[EXPORT_COL.IMP_ANT] = amountTotals.impAntTotal;
-      totalsValues[EXPORT_COL.DESVIO_ANT] = aggregateDeviationPercentValue(
-        amountTotals.impAntTotal,
-        amountTotals.eurTAntTotal,
-      );
-      totalsValues[EXPORT_COL.H_ORI] = hoursTotals.hours_ori;
-      totalsValues[EXPORT_COL.EURT_ORI] = amountTotals.eurTOriTotal;
-      totalsValues[EXPORT_COL.IMP_ORI] = amountTotals.impOriTotal;
-      totalsValues[EXPORT_COL.DESVIO_ORI] = aggregateDeviationPercentValue(
-        amountTotals.impOriTotal,
-        amountTotals.eurTOriTotal,
-      );
-      totalsValues[EXPORT_COL.H_ACT] = hoursTotals.hours_act;
-      totalsValues[EXPORT_COL.EURT_ACT] = amountTotals.eurTActTotal;
-      totalsValues[EXPORT_COL.IMP_ACT] = amountTotals.impActTotal;
-      totalsValues[EXPORT_COL.DESVIO_ACT] = aggregateDeviationPercentValue(
-        amountTotals.impActTotal,
-        amountTotals.eurTActTotal,
-      );
-      const totalsRow = sheet.addRow([]);
-      totalsValues.forEach((v, i) => setExportCell(totalsRow, i, v, EXPORT_FILL_TOTALS));
-      totalsRow.font = { bold: true };
-      totalsRow.getCell(EXPORT_COL.LABEL + 1).alignment = { horizontal: 'left' };
-
-      const headerRow = sheet.addRow(EXPORT_COLUMNS.map((d) => d.header));
-      headerRow.eachCell((cell, colNumber) => {
-        const def = EXPORT_COLUMNS[colNumber - 1];
-        cell.font = { bold: true };
-        cell.fill = def.yellow ? EXPORT_FILL_YELLOW : EXPORT_FILL_HEADER;
-        cell.alignment = { horizontal: colNumber === EXPORT_COL.LABEL + 1 ? 'left' : 'right' };
-        if (def.borderRight) cell.border = { ...cell.border, right: { style: 'medium', color: EXPORT_BORDER_COLOR } };
-        if (def.borderLeft) cell.border = { ...cell.border, left: { style: 'medium', color: EXPORT_BORDER_COLOR } };
-      });
-
-      const writeLaborRow = (labor: LaborResourceHours, depth: number) => {
-        const values = newExportRowValues();
-        values[EXPORT_COL.LABEL] = `↳ ${labor.name}`;
-        values[EXPORT_COL.H_PRESUP] = labor.hours_presup;
-        values[EXPORT_COL.H_ANT] = labor.hours_ant;
-        values[EXPORT_COL.H_ORI] = labor.hours_ori;
-        values[EXPORT_COL.H_ACT] = labor.hours_act;
+      const addRow = (
+        label: string,
+        value: (c: CertColumn) => number | null,
+        fill?: ExcelJS.Fill,
+      ) => {
         const row = sheet.addRow([]);
-        values.forEach((v, i) => setExportCell(row, i, v, EXPORT_FILL_LABOR));
-        row.getCell(EXPORT_COL.LABEL + 1).font = { italic: true, size: 9 };
-        row.getCell(EXPORT_COL.LABEL + 1).alignment = { indent: depth };
+        setExportCell(row, 1, null, label, { fill });
+        cols.forEach((c, i) => setExportCell(row, i + 2, c, value(c), { fill, borderLeft: blockStarts.has(c.key) }));
+        return row;
       };
 
-      const writeLineRow = (line: CertificationLineItem, depth: number) => {
-        const values = newExportRowValues();
-        values[EXPORT_COL.LABEL] = line.concept;
-        values[EXPORT_COL.H_PRESUP] = line.hours_presup;
-        values[EXPORT_COL.UD_H] = ratioValue(line.budget_qty, line.hours_presup);
-        values[EXPORT_COL.EUR_H] = currencyRatioValue(line.amount_budget, line.hours_presup);
-        values[EXPORT_COL.CANT_PRESUP] = line.budget_qty;
-        values[EXPORT_COL.PRECIO] = line.sale_price;
-        values[EXPORT_COL.IMP_PRESUP] = line.amount_budget;
-        values[EXPORT_COL.H_ANT] = line.hours_ant;
-        values[EXPORT_COL.UDT_ANT] = projectedQtyValue(line.hours_ant, line.budget_qty, line.hours_presup);
-        values[EXPORT_COL.EURT_ANT] = projectedAmountValue(
-          line.hours_ant,
-          line.budget_qty,
-          line.hours_presup,
-          line.sale_price,
-        );
-        values[EXPORT_COL.AVANCET_ANT] = progressPercentValue(line.hours_ant, line.budget_qty, line.hours_presup);
-        values[EXPORT_COL.CANT_ANT] = line.qty_acc;
-        values[EXPORT_COL.IMP_ANT] = line.imp_ant;
-        values[EXPORT_COL.AVANCER_ANT] = realProgressPercentValue(line.qty_acc, line.budget_qty);
-        values[EXPORT_COL.DESVIO_ANT] = deviationPercentValue(
-          line.qty_acc,
-          line.hours_ant,
-          line.budget_qty,
-          line.hours_presup,
-        );
-        values[EXPORT_COL.H_ORI] = line.hours_ori;
-        values[EXPORT_COL.UDT_ORI] = projectedQtyValue(line.hours_ori, line.budget_qty, line.hours_presup);
-        values[EXPORT_COL.EURT_ORI] = projectedAmountValue(
-          line.hours_ori,
-          line.budget_qty,
-          line.hours_presup,
-          line.sale_price,
-        );
-        values[EXPORT_COL.AVANCET_ORI] = progressPercentValue(line.hours_ori, line.budget_qty, line.hours_presup);
-        values[EXPORT_COL.CANT_ORI] = line.quantity_to_cert_o;
-        values[EXPORT_COL.IMP_ORI] = line.imp_orig;
-        values[EXPORT_COL.AVANCER_ORI] = realProgressPercentValue(line.quantity_to_cert_o, line.budget_qty);
-        values[EXPORT_COL.DESVIO_ORI] = deviationPercentValue(
-          line.quantity_to_cert_o,
-          line.hours_ori,
-          line.budget_qty,
-          line.hours_presup,
-        );
-        values[EXPORT_COL.H_ACT] = line.hours_act;
-        values[EXPORT_COL.UDT_ACT] = projectedQtyValue(line.hours_act, line.budget_qty, line.hours_presup);
-        values[EXPORT_COL.EURT_ACT] = projectedAmountValue(
-          line.hours_act,
-          line.budget_qty,
-          line.hours_presup,
-          line.sale_price,
-        );
-        values[EXPORT_COL.AVANCET_ACT] = progressPercentValue(line.hours_act, line.budget_qty, line.hours_presup);
-        values[EXPORT_COL.CANT_ACT] = line.quantity_to_cert;
-        values[EXPORT_COL.IMP_ACT] = line.amount_certif;
-        values[EXPORT_COL.AVANCER_ACT] = realProgressPercentValue(line.quantity_to_cert, line.budget_qty);
-        values[EXPORT_COL.DESVIO_ACT] = deviationPercentValue(
-          line.quantity_to_cert,
-          line.hours_act,
-          line.budget_qty,
-          line.hours_presup,
-        );
-        const row = sheet.addRow([]);
-        values.forEach((v, i) => setExportCell(row, i, v));
-        row.getCell(EXPORT_COL.LABEL + 1).alignment = { indent: depth };
+      const totalsRow = addRow(totalsLabel, (c) => (c.total ? c.total(certTotals) : null), EXPORT_FILL_TOTALS);
+      totalsRow.font = { bold: true };
+      totalsRow.getCell(1).alignment = { horizontal: 'left' };
 
-        line.labor_resources.forEach((labor) => writeLaborRow(labor, depth + 1));
+      const headerRow = sheet.addRow(['Capítulo / Partida', ...cols.map((c) => c.header)]);
+      headerRow.eachCell((cell, colNumber) => {
+        const col = colNumber > 1 ? cols[colNumber - 2] : null;
+        cell.font = { bold: true };
+        cell.fill = col?.theory ? EXPORT_FILL_YELLOW : EXPORT_FILL_HEADER;
+        cell.alignment = { horizontal: col ? 'right' : 'left' };
+        if (col?.borderRight) cell.border = { ...cell.border, right: { style: 'medium', color: EXPORT_BORDER_COLOR } };
+        if (col && blockStarts.has(col.key)) cell.border = { ...cell.border, left: { style: 'medium', color: EXPORT_BORDER_COLOR } };
+      });
+
+      const writeLineRow = (line: CertificationLineItem, depth: number) => {
+        const row = addRow(line.concept, (c) => c.line(line));
+        row.getCell(1).alignment = { indent: depth };
+        if (!showLabor) return;
+        line.labor_resources.forEach((labor) => {
+          const lr = addRow(`↳ ${labor.name}`, (c) => (c.labor ? c.labor(labor) : null), EXPORT_FILL_LABOR);
+          lr.getCell(1).font = { italic: true, size: 9 };
+          lr.getCell(1).alignment = { indent: depth + 1 };
+        });
       };
 
       const writeChapterRow = (node: ChapterNode, depth: number) => {
         const fill = node.hasQuantity ? EXPORT_FILL_CHAPTER_QTY : EXPORT_FILL_CHAPTER;
-        const values = newExportRowValues();
-        values[EXPORT_COL.LABEL] = `${node.name} (${countLines(node)} partidas)`;
-        values[EXPORT_COL.IMP_PRESUP] = node.impPresupTotal;
-        values[EXPORT_COL.EURT_ANT] = node.eurTAntTotal;
-        values[EXPORT_COL.IMP_ANT] = node.impAntTotal;
-        values[EXPORT_COL.EURT_ORI] = node.eurTOriTotal;
-        values[EXPORT_COL.IMP_ORI] = node.impOriTotal;
-        values[EXPORT_COL.EURT_ACT] = node.eurTActTotal;
-        values[EXPORT_COL.IMP_ACT] = node.impActTotal;
-        const row = sheet.addRow([]);
-        values.forEach((v, i) => setExportCell(row, i, v, fill));
-        row.getCell(EXPORT_COL.LABEL + 1).font = { bold: true };
-        row.getCell(EXPORT_COL.LABEL + 1).alignment = { indent: depth };
-
+        const row = addRow(`${node.name} (${countLines(node)} partidas)`, (c) => (c.chapter ? c.chapter(node) : null), fill);
+        row.getCell(1).font = { bold: true };
+        row.getCell(1).alignment = { indent: depth };
         node.children.forEach((child) => writeChapterRow(child, depth + 1));
         node.lines.forEach((line) => writeLineRow(line, depth + 1));
       };
 
       groupedLines.forEach((node) => writeChapterRow(node, 0));
 
-      sheet.views = [{ state: 'frozen', ySplit: 2 }];
+      sheet.views = [{ state: 'frozen', xSplit: 1, ySplit: 2 }];
 
       const buffer = await workbook.xlsx.writeBuffer();
       const blob = new Blob([buffer], {
@@ -699,6 +633,9 @@ export default function CertificacionesPage() {
     }
   }
 
+  const edgeClass = (c: CertColumn) =>
+    `${c.borderRight ? ' border-r border-gray-300' : ''}${blockStarts.has(c.key) ? ' border-l border-gray-300' : ''}${c.theory ? ' bg-yellow-50' : ''}`;
+
   function renderChapterNode(node: ChapterNode, depth: number) {
     const isOpen = onlyHoursAct || expandedChapters.has(node.key);
     const indent = 12 + depth * 20;
@@ -706,6 +643,7 @@ export default function CertificacionesPage() {
       ? 'bg-emerald-50 cursor-pointer hover:bg-emerald-100'
       : 'bg-gray-50 cursor-pointer hover:bg-gray-100';
     const nameClass = node.hasQuantity ? 'font-semibold text-emerald-700' : 'font-semibold text-gray-800';
+    const editable = !!openCertification && ['draft', 'loaded'].includes(openCertification.state);
     return (
       <React.Fragment key={node.key}>
         <tr onClick={() => toggleChapter(node.key)} className={rowClass}>
@@ -714,210 +652,56 @@ export default function CertificacionesPage() {
             {node.name}
             <span className="ml-2 text-xs font-normal text-gray-400">({countLines(node)} partidas)</span>
           </td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right font-semibold text-gray-900 border-r border-gray-300">{formatCurrency(node.impPresupTotal)}</td>
-          {visibleBlocks.ant && (
-          <>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          {!hideTheory && (
-          <>
-          <td className="px-3 py-2 text-right text-gray-400 bg-yellow-50">—</td>
-          <td className="px-3 py-2 text-right font-semibold text-gray-900 bg-yellow-50">{formatCurrency(node.eurTAntTotal)}</td>
-          <td className="px-3 py-2 text-right text-gray-400 bg-yellow-50">—</td>
-          </>
-          )}
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right font-semibold text-gray-900">{formatCurrency(node.impAntTotal)}</td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          </>
-          )}
-          {visibleBlocks.ori && (
-          <>
-          <td className="px-3 py-2 text-right text-gray-400 border-l border-gray-300">—</td>
-          {!hideTheory && (
-          <>
-          <td className="px-3 py-2 text-right text-gray-400 bg-yellow-50">—</td>
-          <td className="px-3 py-2 text-right font-semibold text-gray-900 bg-yellow-50">{formatCurrency(node.eurTOriTotal)}</td>
-          <td className="px-3 py-2 text-right text-gray-400 bg-yellow-50">—</td>
-          </>
-          )}
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right font-semibold text-gray-900">{formatCurrency(node.impOriTotal)}</td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          </>
-          )}
-          {visibleBlocks.act && (
-          <>
-          <td className="px-3 py-2 text-right text-gray-400 border-l border-gray-300">—</td>
-          {!hideTheory && (
-          <>
-          <td className="px-3 py-2 text-right text-gray-400 bg-yellow-50">—</td>
-          <td className="px-3 py-2 text-right font-semibold text-gray-900 bg-yellow-50">{formatCurrency(node.eurTActTotal)}</td>
-          <td className="px-3 py-2 text-right text-gray-400 bg-yellow-50">—</td>
-          </>
-          )}
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right font-semibold text-gray-900">{formatCurrency(node.impActTotal)}</td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          <td className="px-3 py-2 text-right text-gray-400">—</td>
-          </>
-          )}
+          {visibleCols.map((c) => (
+            <td key={c.key} className={`px-3 py-2 text-right ${c.chapter ? 'font-semibold text-gray-900' : 'text-gray-400'}${edgeClass(c)}`}>
+              {c.chapter ? formatCertCell(c, c.chapter(node)) : '—'}
+            </td>
+          ))}
         </tr>
         {isOpen && node.children.map((child) => renderChapterNode(child, depth + 1))}
         {isOpen && node.lines.map((line) => (
           <React.Fragment key={line.id}>
             <tr>
               <td className={`py-2 text-gray-900 ${nameWrapClass}`} style={{ paddingLeft: indent + 20, paddingRight: 12 }}>{line.concept}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatQty(line.hours_presup)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatRatio(line.budget_qty, line.hours_presup)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatCurrencyRatio(line.amount_budget, line.hours_presup)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatQty(line.budget_qty)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatCurrency(line.sale_price)}</td>
-              <td className="px-3 py-2 text-right text-gray-600 border-r border-gray-300">{formatCurrency(line.amount_budget)}</td>
-              {visibleBlocks.ant && (
-              <>
-              <td className="px-3 py-2 text-right text-gray-600">{formatQty(line.hours_ant)}</td>
-              {!hideTheory && (
-              <>
-              <td className="px-3 py-2 text-right text-gray-600 bg-yellow-50">{formatProjectedQty(line.hours_ant, line.budget_qty, line.hours_presup)}</td>
-              <td className="px-3 py-2 text-right text-gray-600 bg-yellow-50">{formatProjectedAmount(line.hours_ant, line.budget_qty, line.hours_presup, line.sale_price)}</td>
-              <td className="px-3 py-2 text-right text-gray-600 bg-yellow-50">{formatProgressPercent(line.hours_ant, line.budget_qty, line.hours_presup)}</td>
-              </>
-              )}
-              <td className="px-3 py-2 text-right text-gray-600">{formatQty(line.qty_acc)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatCurrency(line.imp_ant)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatRealProgressPercent(line.qty_acc, line.budget_qty)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatDeviationPercent(line.qty_acc, line.hours_ant, line.budget_qty, line.hours_presup)}</td>
-              </>
-              )}
-              {visibleBlocks.ori && (
-              <>
-              <td className="px-3 py-2 text-right text-gray-600 border-l border-gray-300">{formatQty(line.hours_ori)}</td>
-              {!hideTheory && (
-              <>
-              <td className="px-3 py-2 text-right text-gray-600 bg-yellow-50">{formatProjectedQty(line.hours_ori, line.budget_qty, line.hours_presup)}</td>
-              <td className="px-3 py-2 text-right text-gray-600 bg-yellow-50">{formatProjectedAmount(line.hours_ori, line.budget_qty, line.hours_presup, line.sale_price)}</td>
-              <td className="px-3 py-2 text-right text-gray-600 bg-yellow-50">{formatProgressPercent(line.hours_ori, line.budget_qty, line.hours_presup)}</td>
-              </>
-              )}
-              <td className="px-3 py-2 text-right">
-                <input
-                  key={`canorig-${line.id}-${line.quantity_to_cert_o}`}
-                  type="number"
-                  step="0.01"
-                  defaultValue={line.quantity_to_cert_o}
-                  disabled={savingLineId === line.id || !openCertification || !['draft', 'loaded'].includes(openCertification.state)}
-                  onBlur={(e) => {
-                    if (e.target.value.trim() === '') e.target.value = '0';
-                    if (e.target.value !== String(line.quantity_to_cert_o)) {
-                      handleSaveQuantity(line, 'quantity_to_cert_o', e.target.value);
-                    }
-                  }}
-                  className="w-24 text-right border border-gray-300 rounded-md px-2 py-1 text-sm bg-white text-gray-900 disabled:bg-gray-100 disabled:text-gray-400"
-                />
-              </td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatCurrency(line.imp_orig)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatRealProgressPercent(line.quantity_to_cert_o, line.budget_qty)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatDeviationPercent(line.quantity_to_cert_o, line.hours_ori, line.budget_qty, line.hours_presup)}</td>
-              </>
-              )}
-              {visibleBlocks.act && (
-              <>
-              <td className="px-3 py-2 text-right text-gray-600 border-l border-gray-300">{formatQty(line.hours_act)}</td>
-              {!hideTheory && (
-              <>
-              <td className="px-3 py-2 text-right text-gray-600 bg-yellow-50">{formatProjectedQty(line.hours_act, line.budget_qty, line.hours_presup)}</td>
-              <td className="px-3 py-2 text-right text-gray-600 bg-yellow-50">{formatProjectedAmount(line.hours_act, line.budget_qty, line.hours_presup, line.sale_price)}</td>
-              <td className="px-3 py-2 text-right text-gray-600 bg-yellow-50">{formatProgressPercent(line.hours_act, line.budget_qty, line.hours_presup)}</td>
-              </>
-              )}
-              <td className="px-3 py-2 text-right">
-                <input
-                  key={`canact-${line.id}-${line.quantity_to_cert}`}
-                  type="number"
-                  step="0.01"
-                  defaultValue={line.quantity_to_cert}
-                  disabled={savingLineId === line.id || !openCertification || !['draft', 'loaded'].includes(openCertification.state)}
-                  onBlur={(e) => {
-                    if (e.target.value.trim() === '') e.target.value = '0';
-                    if (e.target.value !== String(line.quantity_to_cert)) {
-                      handleSaveQuantity(line, 'quantity_to_cert', e.target.value);
-                    }
-                  }}
-                  className="w-24 text-right border border-gray-300 rounded-md px-2 py-1 text-sm bg-white text-gray-900 disabled:bg-gray-100 disabled:text-gray-400"
-                />
-              </td>
-              <td className="px-3 py-2 text-right text-gray-900 font-medium">{formatCurrency(line.amount_certif)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatRealProgressPercent(line.quantity_to_cert, line.budget_qty)}</td>
-              <td className="px-3 py-2 text-right text-gray-600">{formatDeviationPercent(line.quantity_to_cert, line.hours_act, line.budget_qty, line.hours_presup)}</td>
-              </>
-              )}
+              {visibleCols.map((c) => {
+                const field = c.edit;
+                if (field) {
+                  return (
+                    <td key={c.key} className={`px-3 py-2 text-right${edgeClass(c)}`}>
+                      <input
+                        key={`${c.key}-${line.id}-${line[field]}`}
+                        type="number"
+                        step="0.01"
+                        defaultValue={line[field]}
+                        disabled={savingLineId === line.id || !editable}
+                        onBlur={(e) => {
+                          if (e.target.value.trim() === '') e.target.value = '0';
+                          if (e.target.value !== String(line[field])) {
+                            handleSaveQuantity(line, field, e.target.value);
+                          }
+                        }}
+                        className="w-24 text-right border border-gray-300 rounded-md px-2 py-1 text-sm bg-white text-gray-900 disabled:bg-gray-100 disabled:text-gray-400"
+                      />
+                    </td>
+                  );
+                }
+                return (
+                  <td key={c.key} className={`px-3 py-2 text-right ${c.strong ? 'text-gray-900 font-medium' : 'text-gray-600'}${edgeClass(c)}`}>
+                    {formatCertCell(c, c.line(line))}
+                  </td>
+                );
+              })}
             </tr>
             {showLabor && line.labor_resources.map((labor) => (
               <tr key={`labor-${labor.id}`} className="bg-sky-50/60">
                 <td className={`py-1.5 text-xs text-sky-800 ${nameWrapClass}`} style={{ paddingLeft: indent + 36, paddingRight: 12 }}>
                   ↳ {labor.name}
                 </td>
-                <td className="px-3 py-1.5 text-right text-sky-800 font-medium">{formatQty(labor.hours_presup)}</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400 border-r border-gray-300">—</td>
-                {visibleBlocks.ant && (
-                <>
-                <td className="px-3 py-1.5 text-right text-sky-800 font-medium">{formatQty(labor.hours_ant)}</td>
-                {!hideTheory && (
-                <>
-                <td className="px-3 py-1.5 text-right text-gray-400 bg-yellow-50">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400 bg-yellow-50">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400 bg-yellow-50">—</td>
-                </>
-                )}
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                </>
-                )}
-                {visibleBlocks.ori && (
-                <>
-                <td className="px-3 py-1.5 text-right text-sky-800 font-medium border-l border-gray-300">{formatQty(labor.hours_ori)}</td>
-                {!hideTheory && (
-                <>
-                <td className="px-3 py-1.5 text-right text-gray-400 bg-yellow-50">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400 bg-yellow-50">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400 bg-yellow-50">—</td>
-                </>
-                )}
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                </>
-                )}
-                {visibleBlocks.act && (
-                <>
-                <td className="px-3 py-1.5 text-right text-sky-800 font-medium border-l border-gray-300">{formatQty(labor.hours_act)}</td>
-                {!hideTheory && (
-                <>
-                <td className="px-3 py-1.5 text-right text-gray-400 bg-yellow-50">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400 bg-yellow-50">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400 bg-yellow-50">—</td>
-                </>
-                )}
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                <td className="px-3 py-1.5 text-right text-gray-400">—</td>
-                </>
-                )}
+                {visibleCols.map((c) => (
+                  <td key={c.key} className={`px-3 py-1.5 text-right ${c.labor ? 'text-sky-800 font-medium' : 'text-gray-400'}${edgeClass(c)}`}>
+                    {c.labor ? formatQty(c.labor(labor)) : '—'}
+                  </td>
+                ))}
               </tr>
             ))}
           </React.Fragment>
@@ -946,6 +730,25 @@ export default function CertificacionesPage() {
       lastDate: g.items.map((c) => c.certification_date || '').sort().pop() || '',
     }));
   }, [certifications]);
+  // Orden por columna: los proyectos se ordenan como bloques y sus certificaciones dentro de cada uno.
+  // El proyecto usa el valor que muestra su fila (nombre, última fecha, total certificado) o, en el
+  // resto de columnas, el de su primera certificación en ese orden.
+  const [listSort, setListSort] = useState<SortState | undefined>();
+  const sortedGroups = useMemo(() => {
+    if (!listSort) return projectGroups;
+    const get = CERT_LIST_GETTERS[listSort.key];
+    const groups = projectGroups.map((g) => ({ ...g, items: sortRows(g.items, listSort, CERT_LIST_GETTERS) }));
+    return sortRows(groups, listSort, {
+      [listSort.key]: (g) => {
+        if (listSort.key === 'name') return g.name;
+        if (listSort.key === 'date') return g.lastDate;
+        if (listSort.key === 'total') return g.certified;
+        return g.items[0] ? get(g.items[0]) : null;
+      },
+    });
+  }, [projectGroups, listSort]);
+  const listSortProps = { sort: listSort, onSort: (key: string) => setListSort((prev) => nextSort(prev, key)) };
+
   const allProjectsExpanded = projectGroups.length > 0 && projectGroups.every((g) => expandedProjects.has(g.key));
   function toggleProject(key: string) {
     setExpandedProjects((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
@@ -970,7 +773,7 @@ export default function CertificacionesPage() {
 
   async function handleExportList() {
     const header = ['Proyecto', 'Código', 'Presupuesto', 'Etapa', 'Fecha certificación', '% Certif.', 'Total Certif.', 'Estado', 'Estado de pago'];
-    const rows = projectGroups.flatMap((g) => g.items.map((c) => [
+    const rows = sortedGroups.flatMap((g) => g.items.map((c) => [
       g.name, c.name, c.budget_name, c.stage_name || '', c.certification_date || '',
       { v: c.percent_certif, t: 'n' as const, z: '0.00 "%"' }, { v: c.total_certif, t: 'n' as const, z: '#,##0.00 "€"' },
       STATE_LABELS[c.state] || c.state, c.paid_state_name || '',
@@ -1439,14 +1242,14 @@ export default function CertificacionesPage() {
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 text-gray-500 text-xs uppercase">
               <tr>
-                <th className="px-4 py-2 text-left">Proyecto / Código</th>
-                <th className="px-4 py-2 text-left">Presupuesto</th>
-                <th className="px-4 py-2 text-left">Etapa</th>
-                <th className="px-4 py-2 text-left">Fecha cert.</th>
-                <th className="px-4 py-2 text-right">% Certif.</th>
-                <th className="px-4 py-2 text-right">Total Certif.</th>
-                <th className="px-4 py-2 text-left">Estado</th>
-                <th className="px-4 py-2 text-left">Estado de Pago</th>
+                <SortableTh sortKey="name" {...listSortProps} className="px-4 py-2 text-left">Proyecto / Código</SortableTh>
+                <SortableTh sortKey="budget" {...listSortProps} className="px-4 py-2 text-left">Presupuesto</SortableTh>
+                <SortableTh sortKey="stage" {...listSortProps} className="px-4 py-2 text-left">Etapa</SortableTh>
+                <SortableTh sortKey="date" {...listSortProps} className="px-4 py-2 text-left" title="Ordenar (el proyecto, por su última fecha)">Fecha cert.</SortableTh>
+                <SortableTh sortKey="percent" {...listSortProps} className="px-4 py-2 text-right">% Certif.</SortableTh>
+                <SortableTh sortKey="total" {...listSortProps} className="px-4 py-2 text-right" title="Ordenar (el proyecto, por su total certificado)">Total Certif.</SortableTh>
+                <SortableTh sortKey="state" {...listSortProps} className="px-4 py-2 text-left">Estado</SortableTh>
+                <SortableTh sortKey="paid" {...listSortProps} className="px-4 py-2 text-left">Estado de Pago</SortableTh>
                 <th className="px-4 py-2 text-left"></th>
               </tr>
             </thead>
@@ -1456,7 +1259,7 @@ export default function CertificacionesPage() {
                   <td colSpan={9} className="px-4 py-6 text-center text-gray-400">No hay certificaciones todavía.</td>
                 </tr>
               )}
-              {projectGroups.map((g) => {
+              {sortedGroups.map((g) => {
                 const open = expandedProjects.has(g.key);
                 return (
                   <React.Fragment key={g.key}>
@@ -1610,7 +1413,7 @@ export default function CertificacionesPage() {
                     ? 'bg-sky-100 text-sky-800 border-sky-300 hover:bg-sky-200'
                     : 'bg-white text-gray-400 border-gray-300 line-through hover:bg-gray-50'
                 }`}
-                title="Mostrar u ocultar las líneas de mano de obra"
+                title="Mostrar u ocultar la mano de obra: sus líneas y todas las columnas de horas"
               >
                 Mano de obra
               </button>
@@ -1654,126 +1457,24 @@ export default function CertificacionesPage() {
               <table className="min-w-full text-sm whitespace-nowrap">
                 <thead className="sticky top-0 z-20 bg-gray-50 text-gray-500 text-xs uppercase shadow-sm">
                   <tr className="border-b border-gray-200 bg-slate-100 normal-case">
-                    <td className="px-3 py-1.5 text-left font-semibold text-slate-600">
-                      Total horas ({filteredLines.length} partidas)
-                    </td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatQty(hoursTotals.hours_presup)}</td>
-                    <td className="px-3 py-1.5"></td>
-                    <td className="px-3 py-1.5"></td>
-                    <td className="px-3 py-1.5"></td>
-                    <td className="px-3 py-1.5"></td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700 border-r border-gray-300">{formatCurrency(amountTotals.impPresupTotal)}</td>
-                    {visibleBlocks.ant && (
-                    <>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatQty(hoursTotals.hours_ant)}</td>
-                    {!hideTheory && (
-                    <>
-                    <td className="px-3 py-1.5 bg-yellow-50"></td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700 bg-yellow-50">{formatCurrency(amountTotals.eurTAntTotal)}</td>
-                    <td className="px-3 py-1.5 bg-yellow-50"></td>
-                    </>
-                    )}
-                    <td className="px-3 py-1.5"></td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatCurrency(amountTotals.impAntTotal)}</td>
-                    <td className="px-3 py-1.5"></td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatAggregateDeviationPercent(amountTotals.impAntTotal, amountTotals.eurTAntTotal)}</td>
-                    </>
-                    )}
-                    {visibleBlocks.ori && (
-                    <>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700 border-l border-gray-300">{formatQty(hoursTotals.hours_ori)}</td>
-                    {!hideTheory && (
-                    <>
-                    <td className="px-3 py-1.5 bg-yellow-50"></td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700 bg-yellow-50">{formatCurrency(amountTotals.eurTOriTotal)}</td>
-                    <td className="px-3 py-1.5 bg-yellow-50"></td>
-                    </>
-                    )}
-                    <td className="px-3 py-1.5"></td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatCurrency(amountTotals.impOriTotal)}</td>
-                    <td className="px-3 py-1.5"></td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatAggregateDeviationPercent(amountTotals.impOriTotal, amountTotals.eurTOriTotal)}</td>
-                    </>
-                    )}
-                    {visibleBlocks.act && (
-                    <>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700 border-l border-gray-300">{formatQty(hoursTotals.hours_act)}</td>
-                    {!hideTheory && (
-                    <>
-                    <td className="px-3 py-1.5 bg-yellow-50"></td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700 bg-yellow-50">{formatCurrency(amountTotals.eurTActTotal)}</td>
-                    <td className="px-3 py-1.5 bg-yellow-50"></td>
-                    </>
-                    )}
-                    <td className="px-3 py-1.5"></td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatCurrency(amountTotals.impActTotal)}</td>
-                    <td className="px-3 py-1.5"></td>
-                    <td className="px-3 py-1.5 text-right font-bold text-sky-700">{formatAggregateDeviationPercent(amountTotals.impActTotal, amountTotals.eurTActTotal)}</td>
-                    </>
-                    )}
+                    <td className="px-3 py-1.5 text-left font-semibold text-slate-600">{totalsLabel}</td>
+                    {visibleCols.map((c) => (
+                      <td key={c.key} className={`px-3 py-1.5${c.total ? ' text-right font-bold text-sky-700' : ''}${edgeClass(c)}`}>
+                        {c.total ? formatCertCell(c, c.total(certTotals)) : ''}
+                      </td>
+                    ))}
                   </tr>
                   <tr>
                     <th className="px-3 py-2 text-left">Capítulo / Partida</th>
-                    <th className="px-3 py-2 text-right">H Presup.</th>
-                    <th className="px-3 py-2 text-right">UD/H</th>
-                    <th className="px-3 py-2 text-right">Eur/H</th>
-                    <th className="px-3 py-2 text-right">Cant. Presup.</th>
-                    <th className="px-3 py-2 text-right">Precio</th>
-                    <th className="px-3 py-2 text-right border-r border-gray-300">Imp. Presup.</th>
-                    {visibleBlocks.ant && (
-                    <>
-                    <th className="px-3 py-2 text-right">H Ant.</th>
-                    {!hideTheory && (
-                    <>
-                    <th className="px-3 py-2 text-right bg-yellow-50">UD T.</th>
-                    <th className="px-3 py-2 text-right bg-yellow-50">Eur T.</th>
-                    <th className="px-3 py-2 text-right bg-yellow-50">Avance T.</th>
-                    </>
-                    )}
-                    <th className="px-3 py-2 text-right">Cant. Ant.</th>
-                    <th className="px-3 py-2 text-right">Imp. Ant.</th>
-                    <th className="px-3 py-2 text-right">Avance R.</th>
-                    <th className="px-3 py-2 text-right">Desvío.</th>
-                    </>
-                    )}
-                    {visibleBlocks.ori && (
-                    <>
-                    <th className="px-3 py-2 text-right border-l border-gray-300">H Ori.</th>
-                    {!hideTheory && (
-                    <>
-                    <th className="px-3 py-2 text-right bg-yellow-50">UD T.</th>
-                    <th className="px-3 py-2 text-right bg-yellow-50">Eur T.</th>
-                    <th className="px-3 py-2 text-right bg-yellow-50">Avance T.</th>
-                    </>
-                    )}
-                    <th className="px-3 py-2 text-right">Cant. Ori.</th>
-                    <th className="px-3 py-2 text-right">Imp. Ori.</th>
-                    <th className="px-3 py-2 text-right">Avance R.</th>
-                    <th className="px-3 py-2 text-right">Desvío.</th>
-                    </>
-                    )}
-                    {visibleBlocks.act && (
-                    <>
-                    <th className="px-3 py-2 text-right border-l border-gray-300">H Act.</th>
-                    {!hideTheory && (
-                    <>
-                    <th className="px-3 py-2 text-right bg-yellow-50">UD T.</th>
-                    <th className="px-3 py-2 text-right bg-yellow-50">Eur T.</th>
-                    <th className="px-3 py-2 text-right bg-yellow-50">Avance T.</th>
-                    </>
-                    )}
-                    <th className="px-3 py-2 text-right">Cant. Act.</th>
-                    <th className="px-3 py-2 text-right">Imp. Act.</th>
-                    <th className="px-3 py-2 text-right">Avance R.</th>
-                    <th className="px-3 py-2 text-right">Desvío.</th>
-                    </>
-                    )}
+                    {visibleCols.map((c) => (
+                      <th key={c.key} className={`px-3 py-2 text-right${edgeClass(c)}`}>{c.header}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {groupedLines.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="px-3 py-6 text-center text-gray-400">Sin líneas cargadas.</td>
+                      <td colSpan={visibleCols.length + 1} className="px-3 py-6 text-center text-gray-400">Sin líneas cargadas.</td>
                     </tr>
                   )}
                   {groupedLines.map((node) => renderChapterNode(node, 0))}
