@@ -230,6 +230,11 @@ function formatDateTime(value: string | false): string {
   return `${day}/${month}/${year} ${hours}:${minutes}`;
 }
 
+/** Texto normalizado para buscar sin distinguir mayúsculas ni acentos. */
+function normalizeSearch(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
 function formatDate(value: string | false): string {
   if (!value) return '—';
   const date = new Date(value);
@@ -415,6 +420,8 @@ export default function DashboardPage() {
   const [selectedMaterialCategory, setSelectedMaterialCategory] = useState('Todas');
   const [materialsViewMode, setMaterialsViewMode] = useState<'individual' | 'grouped'>('individual');
   const [expandedMaterialGroups, setExpandedMaterialGroups] = useState<string[]>([]);
+  const [materialSearch, setMaterialSearch] = useState('');
+  const [materialSearchQuery, setMaterialSearchQuery] = useState('');
   const [attendanceExpanded, setAttendanceExpanded] = useState(false);
   const [attendanceData, setAttendanceData] = useState<AttendanceData>({
     rows: [],
@@ -715,32 +722,57 @@ export default function DashboardPage() {
     return Math.max(...projectBars.map((item) => item.total), 1);
   }, [projectBars]);
 
+  // Búsqueda en la descripción (con debounce): todas las palabras escritas deben aparecer
+  useEffect(() => {
+    const t = setTimeout(() => setMaterialSearchQuery(normalizeSearch(materialSearch)), 250);
+    return () => clearTimeout(t);
+  }, [materialSearch]);
+
+  const materialRowsSearched = useMemo(() => {
+    const words = materialSearchQuery.split(/\s+/).filter(Boolean);
+    if (words.length === 0) return materialData.rows;
+    return materialData.rows.filter((line) => {
+      const text = normalizeSearch(line.description || '');
+      return words.every((w) => text.includes(w));
+    });
+  }, [materialData.rows, materialSearchQuery]);
+
+  const materialSearchTotal = useMemo(
+    () => (materialSearchQuery ? materialRowsSearched.reduce((sum, line) => sum + line.subtotal, 0) : materialData.totalAmount),
+    [materialSearchQuery, materialRowsSearched, materialData.totalAmount],
+  );
+
   const materialCategories = useMemo(() => {
     const summary = new Map<string, { category: string; total: number; count: number }>();
-    materialData.rows.forEach((line) => {
+    materialRowsSearched.forEach((line) => {
       const category = line.category_name || 'Sin categoría';
       const current = summary.get(category) || { category, total: 0, count: 0 };
       current.total += line.subtotal;
       current.count += 1;
       summary.set(category, current);
     });
-    return Array.from(summary.values()).sort((a, b) => b.total - a.total);
-  }, [materialData.rows]);
+    const list = Array.from(summary.values()).sort((a, b) => b.total - a.total);
+    // La categoría seleccionada sigue visible aunque la búsqueda la deje sin líneas
+    if (selectedMaterialCategory !== 'Todas' && !summary.has(selectedMaterialCategory)) {
+      list.push({ category: selectedMaterialCategory, total: 0, count: 0 });
+    }
+    return list;
+  }, [materialRowsSearched, selectedMaterialCategory]);
 
   const materialRowsView = useMemo(() => {
-    if (selectedMaterialCategory === 'Todas') return materialData.rows;
-    return materialData.rows.filter((line) => (line.category_name || 'Sin categoría') === selectedMaterialCategory);
-  }, [materialData.rows, selectedMaterialCategory]);
+    if (selectedMaterialCategory === 'Todas') return materialRowsSearched;
+    return materialRowsSearched.filter((line) => (line.category_name || 'Sin categoría') === selectedMaterialCategory);
+  }, [materialRowsSearched, selectedMaterialCategory]);
 
   const materialTotalView = useMemo(() => {
-    if (selectedMaterialCategory === 'Todas') return materialData.totalAmount;
+    if (selectedMaterialCategory === 'Todas' && !materialSearchQuery) return materialData.totalAmount;
     return materialRowsView.reduce((sum, line) => sum + line.subtotal, 0);
-  }, [selectedMaterialCategory, materialData.totalAmount, materialRowsView]);
+  }, [selectedMaterialCategory, materialSearchQuery, materialData.totalAmount, materialRowsView]);
 
   const materialCountView = useMemo(() => {
-    if (selectedMaterialCategory === 'Todas') return materialData.totalRecords;
+    if (selectedMaterialCategory === 'Todas' && !materialSearchQuery) return materialData.totalRecords;
     return materialRowsView.length;
-  }, [selectedMaterialCategory, materialData.totalRecords, materialRowsView]);
+  }, [selectedMaterialCategory, materialSearchQuery, materialData.totalRecords, materialRowsView]);
 
   const groupedMaterialRows = useMemo(() => {
     const grouped = new Map<string, {
@@ -1893,7 +1925,7 @@ export default function DashboardPage() {
                               : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                           }`}
                         >
-                          Todas {formatCurrency(materialData.totalAmount)}
+                          Todas {formatCurrency(materialSearchTotal)}
                         </button>
                         {materialCategories.map((item) => (
                           <button
@@ -1912,7 +1944,7 @@ export default function DashboardPage() {
                       </div>
                     </div>
 
-                    <div className="mb-2 flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5">
                       <div className="inline-flex items-center gap-1">
                         <span className="text-xs font-semibold text-slate-500">Vista:</span>
                         <button
@@ -1934,7 +1966,29 @@ export default function DashboardPage() {
                           Agrupado
                         </button>
                       </div>
-                      <p className="text-xs font-semibold text-slate-500">
+                      <div className="relative ml-auto w-full max-w-xs">
+                        <input
+                          type="search"
+                          value={materialSearch}
+                          onChange={(e) => setMaterialSearch(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Escape') { setMaterialSearch(''); setMaterialSearchQuery(''); } }}
+                          placeholder="Buscar en la descripción…"
+                          aria-label="Buscar en la descripción de los materiales"
+                          className="w-full rounded-md border border-slate-300 bg-white py-1 pl-2 pr-7 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-400 [&::-webkit-search-cancel-button]:hidden"
+                        />
+                        {materialSearch && (
+                          <button
+                            type="button"
+                            onClick={() => { setMaterialSearch(''); setMaterialSearchQuery(''); }}
+                            className="absolute right-1 top-1/2 -translate-y-1/2 rounded px-1.5 text-sm leading-none text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                            title="Limpiar búsqueda"
+                            aria-label="Limpiar búsqueda"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                      <p className="whitespace-nowrap text-xs font-semibold text-slate-500">
                         {materialsViewMode === 'individual' ? `${materialCountView} líneas` : `${groupedMaterialCountView} grupos`} · {formatCurrency(materialTotalView)} total
                       </p>
                     </div>
@@ -1957,6 +2011,9 @@ export default function DashboardPage() {
                             </tr>
                           </thead>
                           <tbody>
+                            {materialRowsSorted.length === 0 && (
+                              <tr><td colSpan={10} className="px-2 py-4 text-center text-slate-400">{materialSearchQuery ? `Ninguna línea contiene «${materialSearch.trim()}» en la descripción.` : 'Sin líneas.'}</td></tr>
+                            )}
                             {materialRowsSorted.map((line) => (
                               <tr key={line.id} className="border-t border-slate-200">
                                 <td className="px-2 py-1.5 text-slate-600 truncate" style={{maxWidth:'90px'}} title={line.category_name || ''}>{line.category_name || 'Sin categoría'}</td>
@@ -1993,6 +2050,9 @@ export default function DashboardPage() {
                             </tr>
                           </thead>
                           <tbody>
+                            {groupedMaterialRowsSorted.length === 0 && (
+                              <tr><td colSpan={4} className="px-2 py-4 text-center text-slate-400">{materialSearchQuery ? `Ninguna línea contiene «${materialSearch.trim()}» en la descripción.` : 'Sin líneas.'}</td></tr>
+                            )}
                             {groupedMaterialRowsSorted.map((group) => {
                               const expanded = expandedMaterialGroups.includes(group.key);
                               return (
