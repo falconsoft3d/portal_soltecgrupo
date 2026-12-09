@@ -444,6 +444,26 @@ const CERT_LIST_GETTERS: SortGetters<CertificationItem> = {
   paid: (c) => c.paid_state_name,
 };
 
+// Proyectos desplegados y último abierto: se mantienen al ir a otro menú y volver (misma pestaña)
+const EXPANDED_KEY = 'certificaciones.expandedProjects';
+const LAST_OPENED_KEY = 'certificaciones.lastOpenedProject';
+
+function readExpandedProjects(): Set<string> {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(EXPANDED_KEY) || '[]');
+    return new Set(Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveExpandedProjects(keys: Set<string>, lastOpened?: string) {
+  try {
+    sessionStorage.setItem(EXPANDED_KEY, JSON.stringify([...keys]));
+    if (lastOpened !== undefined) sessionStorage.setItem(LAST_OPENED_KEY, lastOpened);
+  } catch { /* sin almacenamiento */ }
+}
+
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const lastDayOfMonth = (y: number, m0: number) => new Date(y, m0 + 1, 0).getDate();
 
@@ -466,7 +486,9 @@ export default function CertificacionesPage() {
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const [openCertification, setOpenCertification] = useState<CertificationItem | null>(null);
-  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
+  // Se restaura lo desplegado al volver; la lista solo se pinta tras cargar los datos en el cliente
+  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() =>
+    typeof window === 'undefined' ? new Set() : readExpandedProjects());
   const [lines, setLines] = useState<CertificationLineItem[]>([]);
   const [isLoadingLines, setIsLoadingLines] = useState(false);
   const [savingLineId, setSavingLineId] = useState<number | null>(null);
@@ -750,9 +772,26 @@ export default function CertificacionesPage() {
   const listSortProps = { sort: listSort, onSort: (key: string) => setListSort((prev) => nextSort(prev, key)) };
 
   const allProjectsExpanded = projectGroups.length > 0 && projectGroups.every((g) => expandedProjects.has(g.key));
-  function toggleProject(key: string) {
-    setExpandedProjects((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  function updateExpandedProjects(next: Set<string>, lastOpened?: string) {
+    setExpandedProjects(next);
+    saveExpandedProjects(next, lastOpened);
   }
+  function toggleProject(key: string) {
+    const next = new Set(expandedProjects);
+    const opening = !next.has(key);
+    if (opening) next.add(key); else next.delete(key);
+    updateExpandedProjects(next, opening ? key : undefined);
+  }
+
+  // Al volver a la página se lleva la vista al último proyecto abierto
+  useEffect(() => {
+    if (isLoading) return;
+    let last: string | null = null;
+    try { last = sessionStorage.getItem(LAST_OPENED_KEY); } catch { /* sin almacenamiento */ }
+    if (!last) return;
+    const row = document.querySelector(`[data-project-key="${CSS.escape(last)}"]`);
+    if (row) requestAnimationFrame(() => row.scrollIntoView({ block: 'center' }));
+  }, [isLoading]);
 
   // KPI: certificado (estado Certificado, por fecha de certificación) del año y del mes, frente al periodo anterior
   const certKpis = useMemo(() => {
@@ -1225,7 +1264,7 @@ export default function CertificacionesPage() {
             <span className="text-sm text-gray-500">{certifications.length} certificaciones · {projectGroups.length} proyectos</span>
             <button
               type="button"
-              onClick={() => setExpandedProjects(allProjectsExpanded ? new Set() : new Set(projectGroups.map((g) => g.key)))}
+              onClick={() => updateExpandedProjects(allProjectsExpanded ? new Set() : new Set(projectGroups.map((g) => g.key)))}
               className="ml-auto px-3 py-1 rounded-full text-xs font-semibold border bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
             >
               {allProjectsExpanded ? 'Contraer todo' : 'Expandir todo'}
@@ -1263,7 +1302,7 @@ export default function CertificacionesPage() {
                 const open = expandedProjects.has(g.key);
                 return (
                   <React.Fragment key={g.key}>
-                    <tr onClick={() => toggleProject(g.key)} className="cursor-pointer bg-slate-50 hover:bg-slate-100">
+                    <tr data-project-key={g.key} onClick={() => toggleProject(g.key)} className="cursor-pointer bg-slate-50 hover:bg-slate-100">
                       <td colSpan={3} className="px-4 py-2 font-semibold text-gray-800">
                         <span className="inline-block w-4 text-gray-400">{open ? '▼' : '▶'}</span>
                         {g.name}
