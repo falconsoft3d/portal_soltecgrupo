@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import React, { FormEvent, useEffect, useMemo, useState } from 'react';
+import React, { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import ExcelJS from 'exceljs';
 import {
   apiCertifications,
@@ -464,6 +464,50 @@ function saveExpandedProjects(keys: Set<string>, lastOpened?: string) {
   } catch { /* sin almacenamiento */ }
 }
 
+// Vista de detalle (certificación abierta, capítulos desplegados y columnas): se mantiene al volver
+const DETAIL_VIEW_KEY = 'certificaciones.detailView';
+
+interface DetailViewState {
+  openCertId: number | null;
+  chapters: string[];
+  onlyHoursAct: boolean;
+  hideTheory: boolean;
+  showLabor: boolean;
+  visibleBlocks: Record<ColumnBlock, boolean>;
+}
+
+const DEFAULT_DETAIL_VIEW: DetailViewState = {
+  openCertId: null,
+  chapters: [],
+  onlyHoursAct: false,
+  hideTheory: false,
+  showLabor: true,
+  visibleBlocks: { ant: true, ori: true, act: true },
+};
+
+function readDetailView(): DetailViewState {
+  if (typeof window === 'undefined') return DEFAULT_DETAIL_VIEW;
+  try {
+    const v = JSON.parse(sessionStorage.getItem(DETAIL_VIEW_KEY) || 'null');
+    if (!v || typeof v !== 'object') return DEFAULT_DETAIL_VIEW;
+    const blocks = v.visibleBlocks && typeof v.visibleBlocks === 'object' ? v.visibleBlocks : {};
+    return {
+      openCertId: Number.isInteger(v.openCertId) ? v.openCertId : null,
+      chapters: Array.isArray(v.chapters) ? v.chapters.filter((k: unknown): k is string => typeof k === 'string') : [],
+      onlyHoursAct: typeof v.onlyHoursAct === 'boolean' ? v.onlyHoursAct : DEFAULT_DETAIL_VIEW.onlyHoursAct,
+      hideTheory: typeof v.hideTheory === 'boolean' ? v.hideTheory : DEFAULT_DETAIL_VIEW.hideTheory,
+      showLabor: typeof v.showLabor === 'boolean' ? v.showLabor : DEFAULT_DETAIL_VIEW.showLabor,
+      visibleBlocks: {
+        ant: typeof blocks.ant === 'boolean' ? blocks.ant : true,
+        ori: typeof blocks.ori === 'boolean' ? blocks.ori : true,
+        act: typeof blocks.act === 'boolean' ? blocks.act : true,
+      },
+    };
+  } catch {
+    return DEFAULT_DETAIL_VIEW;
+  }
+}
+
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const lastDayOfMonth = (y: number, m0: number) => new Date(y, m0 + 1, 0).getDate();
 
@@ -497,11 +541,15 @@ export default function CertificacionesPage() {
   const [isCertifying, setIsCertifying] = useState(false);
   const [isResettingDraft, setIsResettingDraft] = useState(false);
   const [isLoadingCertLines, setIsLoadingCertLines] = useState(false);
+  // Lo guardado al salir de la página (se lee una vez al montar)
+  const [savedView] = useState(readDetailView);
+  // Hasta reabrir la certificación guardada no se escribe nada (se perdería lo guardado)
+  const detailRestored = useRef(false);
   const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set());
-  const [onlyHoursAct, setOnlyHoursAct] = useState(false);
-  const [hideTheory, setHideTheory] = useState(false);
-  const [showLabor, setShowLabor] = useState(true);
-  const [visibleBlocks, setVisibleBlocks] = useState<Record<ColumnBlock, boolean>>({ ant: true, ori: true, act: true });
+  const [onlyHoursAct, setOnlyHoursAct] = useState(savedView.onlyHoursAct);
+  const [hideTheory, setHideTheory] = useState(savedView.hideTheory);
+  const [showLabor, setShowLabor] = useState(savedView.showLabor);
+  const [visibleBlocks, setVisibleBlocks] = useState<Record<ColumnBlock, boolean>>(savedView.visibleBlocks);
   const anyBlockHidden = !visibleBlocks.ant || !visibleBlocks.ori || !visibleBlocks.act;
   const nameWrapClass = anyBlockHidden ? 'whitespace-nowrap' : 'whitespace-normal';
   const [isExporting, setIsExporting] = useState(false);
@@ -845,14 +893,36 @@ export default function CertificacionesPage() {
           setProjects(projectsRes.projects);
         }
         if (certificationsRes.success) {
-          setCertifications(certificationsRes.certifications || []);
+          const list = certificationsRes.certifications || [];
+          setCertifications(list);
+          // Se reabre la certificación que estaba abierta al salir, con sus capítulos desplegados
+          const saved = savedView.openCertId ? list.find((c) => c.id === savedView.openCertId) : undefined;
+          if (saved) openLines(saved, new Set(savedView.chapters));
         } else {
           setError(errorToText(certificationsRes.error, 'No se pudieron cargar las certificaciones.'));
         }
       })
       .catch(() => setError('No se pudo cargar la información inicial.'))
-      .finally(() => setIsLoading(false));
+      .finally(() => {
+        detailRestored.current = true;
+        setIsLoading(false);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo en la carga inicial
   }, []);
+
+  // Se guarda la vista de detalle en cada cambio
+  useEffect(() => {
+    if (!detailRestored.current) return;
+    const view: DetailViewState = {
+      openCertId: openCertification?.id ?? null,
+      chapters: [...expandedChapters],
+      onlyHoursAct,
+      hideTheory,
+      showLabor,
+      visibleBlocks,
+    };
+    try { sessionStorage.setItem(DETAIL_VIEW_KEY, JSON.stringify(view)); } catch { /* sin almacenamiento */ }
+  }, [openCertification, expandedChapters, onlyHoursAct, hideTheory, showLabor, visibleBlocks, isLoading]);
 
   useEffect(() => {
     setSelectedBudgetId('');
@@ -867,11 +937,11 @@ export default function CertificacionesPage() {
     });
   }, [selectedProjectId]);
 
-  async function openLines(certification: CertificationItem) {
+  async function openLines(certification: CertificationItem, chapters: Set<string> = new Set()) {
     setError('');
     setSuccess('');
     setOpenCertification(certification);
-    setExpandedChapters(new Set());
+    setExpandedChapters(chapters);
     setIsLoadingLines(true);
     try {
       const token = getToken();
