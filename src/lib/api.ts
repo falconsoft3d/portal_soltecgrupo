@@ -1162,12 +1162,14 @@ export interface BudgetNode {
 
 export interface BudgetMeasurement {
   id: number;
+  space_id: number | false;
   space: string;
   name: string;
   qty: number;
   length: number;
   width: number;
   height: number;
+  formula_id: number | false;
   formula: string;
   subtotal: number;
   /** agreed · null (no suma) · modified_approved · modified_pending */
@@ -1176,12 +1178,28 @@ export interface BudgetMeasurement {
   stage: string;
 }
 
-export interface BudgetMeasurementsResponse {
+export interface BudgetMeasurementsData {
+  concept_id: number;
+  measurements: BudgetMeasurement[];
+  total: number;
+  /** Espacios del presupuesto y fórmulas (desplegables) */
+  spaces: { id: number; name: string }[];
+  formulas: { id: number; name: string }[];
+}
+
+export interface BudgetMeasurementsResponse extends Partial<BudgetMeasurementsData> {
   success: boolean;
   error?: unknown;
-  concept_id?: number;
-  measurements?: BudgetMeasurement[];
-  total?: number;
+}
+
+export interface BudgetMeasurementValues {
+  name?: string;
+  space_id?: number | false;
+  qty?: number;
+  length?: number;
+  width?: number;
+  height?: number;
+  formula_id?: number | false;
 }
 
 export interface BudgetEditorInfo {
@@ -1211,6 +1229,8 @@ export interface BudgetEditorResponse extends ApiResponse {
   nodes?: BudgetNode[];
   stages?: BudgetStageItem[];
   created_id?: number;
+  /** Mediciones de la partida tras crear/modificar/borrar una línea */
+  measurements?: BudgetMeasurementsData;
 }
 
 export interface BudgetNodeValues {
@@ -1230,6 +1250,16 @@ export const apiBudgetEditorMeasurements = (
   concept_id: number,
 ): Promise<BudgetMeasurementsResponse> =>
   post('/api/budget-editor/measurements', { budget_id, concept_id }, token) as Promise<BudgetMeasurementsResponse>;
+
+export const apiBudgetEditorMeasurement = (
+  token: string,
+  budget_id: number,
+  concept_id: number,
+  action: 'create' | 'update' | 'delete',
+  measurement_id?: number,
+  values: BudgetMeasurementValues = {},
+): Promise<BudgetEditorResponse> =>
+  post('/api/budget-editor/measurement', { budget_id, concept_id, action, measurement_id, values }, token) as Promise<BudgetEditorResponse>;
 
 export const apiBudgetEditorCreate = (
   token: string,

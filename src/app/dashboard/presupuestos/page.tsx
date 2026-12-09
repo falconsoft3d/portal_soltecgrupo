@@ -6,6 +6,7 @@ import {
   apiBudgetEditor,
   apiBudgetEditorCreate,
   apiBudgetEditorDelete,
+  apiBudgetEditorMeasurement,
   apiBudgetEditorMeasurements,
   apiBudgetEditorMove,
   apiBudgetEditorRecalculate,
@@ -15,6 +16,8 @@ import {
   BudgetEditorResponse,
   BudgetItem,
   BudgetMeasurement,
+  BudgetMeasurementsData,
+  BudgetMeasurementValues,
   BudgetNode,
   BudgetNodeValues,
   PortalProject,
@@ -178,58 +181,109 @@ function buildRows(nodes: BudgetNode[], expanded: Set<number>): TreeRow[] {
 }
 
 // ------------------------------------------------------------------ //
-//  Mediciones de una partida (solo lectura, se cargan al desplegar)   //
+//  Mediciones de una partida (se cargan al desplegar). Cada cambio     //
+//  recalcula la cantidad de la partida = suma de sus mediciones.      //
 // ------------------------------------------------------------------ //
 
 interface MeasureState {
   loading: boolean;
-  items?: BudgetMeasurement[];
-  total?: number;
+  data?: BudgetMeasurementsData;
   error?: string;
 }
 
-function MeasurementsTable({ state }: { state: MeasureState | undefined }) {
+const selectClass = 'w-full rounded border border-transparent bg-transparent px-1 py-1 outline-none hover:border-slate-300 hover:bg-white focus:border-brand-400 focus:bg-white disabled:hover:border-transparent';
+
+function MeasurementsTable({ state, readOnly, busy, onUpdate, onCreate, onDelete }: {
+  state: MeasureState | undefined;
+  readOnly: boolean;
+  busy: boolean;
+  onUpdate: (m: BudgetMeasurement, values: BudgetMeasurementValues) => Promise<boolean>;
+  onCreate: () => void;
+  onDelete: (m: BudgetMeasurement) => void;
+}) {
   if (!state || state.loading) return <p className="px-3 py-2 text-xs text-slate-400">Cargando mediciones…</p>;
-  if (state.error) return <p className="px-3 py-2 text-xs text-red-600">{state.error}</p>;
-  const items = state.items || [];
-  if (!items.length) return <p className="px-3 py-2 text-xs text-slate-400">Sin mediciones.</p>;
-  const dim = (v: number) => (v ? fmt(v) : '—');
+  if (state.error || !state.data) return <p className="px-3 py-2 text-xs text-red-600">{state.error || 'Sin datos.'}</p>;
+  const { measurements: items, total, spaces, formulas } = state.data;
   return (
     <table className="w-full text-xs">
       <thead className="text-[10px] uppercase tracking-wide text-slate-500">
         <tr>
-          <th className="px-2 py-1 text-left">Espacio</th>
+          <th className="px-2 py-1 text-left w-[140px]">Espacio</th>
           <th className="px-2 py-1 text-left">Descripción</th>
-          <th className="px-2 py-1 text-right">Cant (N)</th>
-          <th className="px-2 py-1 text-right">Largo (X)</th>
-          <th className="px-2 py-1 text-right">Ancho (Y)</th>
-          <th className="px-2 py-1 text-right">Alto (Z)</th>
-          <th className="px-2 py-1 text-left">Fórmula</th>
-          <th className="px-2 py-1 text-right">Total</th>
+          <th className="px-2 py-1 text-right w-[80px]">Cant (N)</th>
+          <th className="px-2 py-1 text-right w-[90px]">Largo (X)</th>
+          <th className="px-2 py-1 text-right w-[90px]">Ancho (Y)</th>
+          <th className="px-2 py-1 text-right w-[90px]">Alto (Z)</th>
+          <th className="px-2 py-1 text-left w-[130px]">Fórmula</th>
+          <th className="px-2 py-1 text-right w-[100px]">Total</th>
+          <th className="w-[32px]"></th>
         </tr>
       </thead>
       <tbody>
         {items.map((m) => {
           const isNull = m.characteristic === 'null';
+          const num = (key: 'qty' | 'length' | 'width' | 'height', decimals: number) => (
+            <EditableCell kind="number" align="right" value={m[key]} decimals={decimals} disabled={readOnly}
+              onCommit={(v) => onUpdate(m, { [key]: Number(v) })} />
+          );
           return (
             <tr key={m.id} className={`border-t border-sky-100 ${isNull ? 'text-slate-400 line-through' : 'text-slate-700'}`}
               title={isNull ? `${m.characteristic_label}: no suma` : m.characteristic_label}>
-              <td className="px-2 py-1">{m.space || '—'}</td>
-              <td className="px-2 py-1">{m.name}</td>
-              <td className="px-2 py-1 text-right tabular-nums">{fmt(m.qty, 0)}</td>
-              <td className="px-2 py-1 text-right tabular-nums">{dim(m.length)}</td>
-              <td className="px-2 py-1 text-right tabular-nums">{dim(m.width)}</td>
-              <td className="px-2 py-1 text-right tabular-nums">{dim(m.height)}</td>
-              <td className="px-2 py-1">{m.formula || '—'}</td>
-              <td className="px-2 py-1 text-right tabular-nums font-medium">{fmt(m.subtotal)}</td>
+              <td className="px-1 py-0.5">
+                <select className={selectClass} disabled={readOnly || busy} aria-label="Espacio"
+                  value={m.space_id || ''}
+                  onChange={(e) => onUpdate(m, { space_id: e.target.value ? Number(e.target.value) : false })}>
+                  <option value="">—</option>
+                  {spaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}
+                </select>
+              </td>
+              <td className="px-1 py-0.5">
+                <EditableCell kind="text" value={m.name} disabled={readOnly}
+                  onCommit={(v) => onUpdate(m, { name: String(v) })} />
+              </td>
+              <td className="px-1 py-0.5 tabular-nums">{num('qty', 0)}</td>
+              <td className="px-1 py-0.5 tabular-nums">{num('length', 2)}</td>
+              <td className="px-1 py-0.5 tabular-nums">{num('width', 2)}</td>
+              <td className="px-1 py-0.5 tabular-nums">{num('height', 2)}</td>
+              <td className="px-1 py-0.5">
+                <select className={selectClass} disabled={readOnly || busy} aria-label="Fórmula"
+                  value={m.formula_id || ''}
+                  onChange={(e) => onUpdate(m, { formula_id: e.target.value ? Number(e.target.value) : false })}>
+                  <option value="">—</option>
+                  {formulas.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </td>
+              <td className="px-2 py-0.5 text-right tabular-nums font-medium">{fmt(m.subtotal)}</td>
+              <td className="px-1 py-0.5 text-center">
+                {!readOnly && (
+                  <button type="button" disabled={busy} onClick={() => onDelete(m)} title="Borrar línea de medición"
+                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40">
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                )}
+              </td>
             </tr>
           );
         })}
+        {items.length === 0 && (
+          <tr><td colSpan={9} className="px-2 py-2 text-slate-400">Sin mediciones.</td></tr>
+        )}
       </tbody>
       <tfoot>
         <tr className="border-t border-sky-200 font-semibold text-slate-800">
-          <td className="px-2 py-1" colSpan={7}>Total medición</td>
-          <td className="px-2 py-1 text-right tabular-nums">{fmt(state.total || 0)}</td>
+          <td className="px-2 py-1" colSpan={7}>
+            <span className="mr-3">Total medición</span>
+            {!readOnly && (
+              <button type="button" disabled={busy} onClick={onCreate}
+                className="rounded px-1.5 py-0.5 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-40">
+                + Añadir línea
+              </button>
+            )}
+          </td>
+          <td className="px-2 py-1 text-right tabular-nums">{fmt(total)}</td>
+          <td></td>
         </tr>
       </tfoot>
     </table>
@@ -552,12 +606,37 @@ export default function PresupuestosPage() {
       setMeasures((prev) => ({
         ...prev,
         [node.id]: res.success
-          ? { loading: false, items: res.measurements || [], total: res.total || 0 }
+          ? {
+            loading: false,
+            data: {
+              concept_id: node.id,
+              measurements: res.measurements || [],
+              total: res.total || 0,
+              spaces: res.spaces || [],
+              formulas: res.formulas || [],
+            },
+          }
           : { loading: false, error: typeof res.error === 'string' ? res.error : 'No se pudieron cargar las mediciones.' },
       }));
     } catch {
       setMeasures((prev) => ({ ...prev, [node.id]: { loading: false, error: 'Error de conexión.' } }));
     }
+  }
+
+  // Crear / modificar / borrar una línea: el servidor devuelve el árbol y las mediciones de la partida
+  async function changeMeasurement(
+    node: BudgetNode,
+    action: 'create' | 'update' | 'delete',
+    m?: BudgetMeasurement,
+    values: BudgetMeasurementValues = {},
+  ): Promise<boolean> {
+    const okText = action === 'create' ? 'Línea de medición añadida.' : action === 'delete' ? 'Línea de medición borrada.' : 'Guardado.';
+    const res = await run((t, b) => apiBudgetEditorMeasurement(t, b, node.id, action, m?.id, values), okText);
+    if (res?.measurements) {
+      const data = res.measurements;
+      setMeasures((prev) => ({ ...prev, [node.id]: { loading: false, data } }));
+    }
+    return !!res;
   }
 
   function toggle(id: number) {
@@ -740,7 +819,7 @@ export default function PresupuestosPage() {
                   const editableNumbers = !readOnly && !isChapter;
                   const selected = selectedId === node.id;
                   const measureCount = isChapter ? 0 : node.measure_count || 0;
-                  const measuresShown = measureCount > 0 && measureOpen.has(node.id);
+                  const measuresShown = !isChapter && measureOpen.has(node.id);
                   return (
                     <Fragment key={node.id}>
                     <tr
@@ -758,7 +837,7 @@ export default function PresupuestosPage() {
                                 <path d="M7 4l6 6-6 6V4z" />
                               </svg>
                             </button>
-                          ) : measureCount > 0 ? (
+                          ) : measureCount > 0 || measuresShown ? (
                             <button type="button" onClick={(e) => { e.stopPropagation(); toggleMeasures(node); }}
                               aria-label={measuresShown ? 'Ocultar mediciones' : 'Ver mediciones'}
                               title={measuresShown ? 'Ocultar mediciones' : `Ver mediciones (${measureCount})`}
@@ -803,7 +882,7 @@ export default function PresupuestosPage() {
                       {/* Cantidad */}
                       <td className="px-3 py-1 tabular-nums">
                         <EditableCell kind="number" align="right" value={node.quantity} decimals={2}
-                          disabled={!editableNumbers}
+                          disabled={!editableNumbers || measureCount > 0}
                           onCommit={(v) => updateNode(node, { quantity: Number(v) })} />
                       </td>
                       {/* Coste */}
@@ -850,6 +929,14 @@ export default function PresupuestosPage() {
                                 </IconButton>
                               </>
                             )}
+                            {!isChapter && measureCount === 0 && !measuresShown && (
+                              <button type="button"
+                                onClick={(e) => { e.stopPropagation(); toggleMeasures(node); }}
+                                className="rounded px-1.5 py-0.5 text-xs font-medium text-sky-700 hover:bg-sky-50"
+                                title="Añadir mediciones a esta partida">
+                                + Med.
+                              </button>
+                            )}
                             <IconButton title="Subir" disabled={busy || isFirst} onClick={() => moveNode(node, 'up')}>
                               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" /></svg>
                             </IconButton>
@@ -869,7 +956,12 @@ export default function PresupuestosPage() {
                       <tr className="bg-sky-50/50">
                         <td colSpan={9} className="px-3 py-1.5">
                           <div className="rounded-lg border border-sky-200 bg-white" style={{ marginLeft: depth * 18 + 24 }}>
-                            <MeasurementsTable state={measures[node.id]} />
+                            <MeasurementsTable state={measures[node.id]} readOnly={readOnly} busy={busy}
+                              onUpdate={(m, values) => changeMeasurement(node, 'update', m, values)}
+                              onCreate={() => changeMeasurement(node, 'create')}
+                              onDelete={(m) => {
+                                if (window.confirm(`¿Borrar la línea de medición «${m.name}»?`)) changeMeasurement(node, 'delete', m);
+                              }} />
                           </div>
                         </td>
                       </tr>
