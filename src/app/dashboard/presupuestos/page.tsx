@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   apiBudgets,
   apiBudgetEditor,
   apiBudgetEditorCreate,
   apiBudgetEditorDelete,
+  apiBudgetEditorMeasurements,
   apiBudgetEditorMove,
   apiBudgetEditorRecalculate,
   apiBudgetEditorUpdate,
@@ -13,6 +14,7 @@ import {
   BudgetEditorInfo,
   BudgetEditorResponse,
   BudgetItem,
+  BudgetMeasurement,
   BudgetNode,
   BudgetNodeValues,
   PortalProject,
@@ -175,6 +177,65 @@ function buildRows(nodes: BudgetNode[], expanded: Set<number>): TreeRow[] {
   return rows;
 }
 
+// ------------------------------------------------------------------ //
+//  Mediciones de una partida (solo lectura, se cargan al desplegar)   //
+// ------------------------------------------------------------------ //
+
+interface MeasureState {
+  loading: boolean;
+  items?: BudgetMeasurement[];
+  total?: number;
+  error?: string;
+}
+
+function MeasurementsTable({ state }: { state: MeasureState | undefined }) {
+  if (!state || state.loading) return <p className="px-3 py-2 text-xs text-slate-400">Cargando mediciones…</p>;
+  if (state.error) return <p className="px-3 py-2 text-xs text-red-600">{state.error}</p>;
+  const items = state.items || [];
+  if (!items.length) return <p className="px-3 py-2 text-xs text-slate-400">Sin mediciones.</p>;
+  const dim = (v: number) => (v ? fmt(v) : '—');
+  return (
+    <table className="w-full text-xs">
+      <thead className="text-[10px] uppercase tracking-wide text-slate-500">
+        <tr>
+          <th className="px-2 py-1 text-left">Espacio</th>
+          <th className="px-2 py-1 text-left">Descripción</th>
+          <th className="px-2 py-1 text-right">Cant (N)</th>
+          <th className="px-2 py-1 text-right">Largo (X)</th>
+          <th className="px-2 py-1 text-right">Ancho (Y)</th>
+          <th className="px-2 py-1 text-right">Alto (Z)</th>
+          <th className="px-2 py-1 text-left">Fórmula</th>
+          <th className="px-2 py-1 text-right">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((m) => {
+          const isNull = m.characteristic === 'null';
+          return (
+            <tr key={m.id} className={`border-t border-sky-100 ${isNull ? 'text-slate-400 line-through' : 'text-slate-700'}`}
+              title={isNull ? `${m.characteristic_label}: no suma` : m.characteristic_label}>
+              <td className="px-2 py-1">{m.space || '—'}</td>
+              <td className="px-2 py-1">{m.name}</td>
+              <td className="px-2 py-1 text-right tabular-nums">{fmt(m.qty, 0)}</td>
+              <td className="px-2 py-1 text-right tabular-nums">{dim(m.length)}</td>
+              <td className="px-2 py-1 text-right tabular-nums">{dim(m.width)}</td>
+              <td className="px-2 py-1 text-right tabular-nums">{dim(m.height)}</td>
+              <td className="px-2 py-1">{m.formula || '—'}</td>
+              <td className="px-2 py-1 text-right tabular-nums font-medium">{fmt(m.subtotal)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+      <tfoot>
+        <tr className="border-t border-sky-200 font-semibold text-slate-800">
+          <td className="px-2 py-1" colSpan={7}>Total medición</td>
+          <td className="px-2 py-1 text-right tabular-nums">{fmt(state.total || 0)}</td>
+        </tr>
+      </tfoot>
+    </table>
+  );
+}
+
 function IconButton({ title, onClick, disabled, children, danger }: {
   title: string; onClick: () => void; disabled?: boolean; children: ReactNode; danger?: boolean;
 }) {
@@ -305,6 +366,9 @@ export default function PresupuestosPage() {
   const [nodes, setNodes] = useState<BudgetNode[]>([]);
   const [stages, setStages] = useState<BudgetStageItem[]>([]);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  // Partidas con las mediciones desplegadas y mediciones ya cargadas (por partida)
+  const [measureOpen, setMeasureOpen] = useState<Set<number>>(new Set());
+  const [measures, setMeasures] = useState<Record<number, MeasureState>>({});
   const [focusId, setFocusId] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -366,6 +430,8 @@ export default function PresupuestosPage() {
     if (!token) return;
     setLoading(true);
     setMsg(null);
+    setMeasureOpen(new Set());
+    setMeasures({});
     const res = await apiBudgetEditor(token, bid);
     setLoading(false);
     if (applyResponse(res) && expandAll) {
@@ -467,6 +533,31 @@ export default function PresupuestosPage() {
 
   async function recalculate() {
     await run((t, b) => apiBudgetEditorRecalculate(t, b), 'Presupuesto recalculado.');
+  }
+
+  async function toggleMeasures(node: BudgetNode) {
+    const opening = !measureOpen.has(node.id);
+    setMeasureOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(node.id)) next.delete(node.id); else next.add(node.id);
+      return next;
+    });
+    const cached = measures[node.id];
+    if (!opening || (cached && !cached.error) || !info) return;
+    const token = getToken();
+    if (!token) return;
+    setMeasures((prev) => ({ ...prev, [node.id]: { loading: true } }));
+    try {
+      const res = await apiBudgetEditorMeasurements(token, info.id, node.id);
+      setMeasures((prev) => ({
+        ...prev,
+        [node.id]: res.success
+          ? { loading: false, items: res.measurements || [], total: res.total || 0 }
+          : { loading: false, error: typeof res.error === 'string' ? res.error : 'No se pudieron cargar las mediciones.' },
+      }));
+    } catch {
+      setMeasures((prev) => ({ ...prev, [node.id]: { loading: false, error: 'Error de conexión.' } }));
+    }
   }
 
   function toggle(id: number) {
@@ -648,8 +739,11 @@ export default function PresupuestosPage() {
                   const open = expanded.has(node.id);
                   const editableNumbers = !readOnly && !isChapter;
                   const selected = selectedId === node.id;
+                  const measureCount = isChapter ? 0 : node.measure_count || 0;
+                  const measuresShown = measureCount > 0 && measureOpen.has(node.id);
                   return (
-                    <tr key={node.id}
+                    <Fragment key={node.id}>
+                    <tr
                       onClick={() => setSelectedId(node.id)}
                       className={`group border-t border-slate-100 ${isChapter ? (depth === 0 ? 'bg-brand-50/60 font-semibold' : 'bg-slate-50/70 font-medium') : ''} ${selected ? 'outline outline-1 -outline-offset-1 outline-brand-300' : ''}`}>
                       {/* Código + árbol */}
@@ -661,6 +755,15 @@ export default function PresupuestosPage() {
                               aria-label={open ? 'Contraer' : 'Expandir'}
                               className="w-5 h-5 shrink-0 flex items-center justify-center rounded text-slate-500 hover:bg-slate-200 disabled:opacity-30">
                               <svg className={`w-3 h-3 transition-transform ${open && hasChildren ? 'rotate-90' : ''}`} viewBox="0 0 20 20" fill="currentColor">
+                                <path d="M7 4l6 6-6 6V4z" />
+                              </svg>
+                            </button>
+                          ) : measureCount > 0 ? (
+                            <button type="button" onClick={(e) => { e.stopPropagation(); toggleMeasures(node); }}
+                              aria-label={measuresShown ? 'Ocultar mediciones' : 'Ver mediciones'}
+                              title={measuresShown ? 'Ocultar mediciones' : `Ver mediciones (${measureCount})`}
+                              className="w-5 h-5 shrink-0 flex items-center justify-center rounded text-sky-600 hover:bg-sky-100">
+                              <svg className={`w-3 h-3 transition-transform ${measuresShown ? 'rotate-90' : ''}`} viewBox="0 0 20 20" fill="currentColor">
                                 <path d="M7 4l6 6-6 6V4z" />
                               </svg>
                             </button>
@@ -688,6 +791,12 @@ export default function PresupuestosPage() {
                           </div>
                           {isChapter && !open && hasChildren && (
                             <span className="shrink-0 text-xs font-normal text-slate-400">{childCount(node.id)} elem.</span>
+                          )}
+                          {measureCount > 0 && !measuresShown && (
+                            <button type="button" onClick={(e) => { e.stopPropagation(); toggleMeasures(node); }}
+                              className="shrink-0 text-xs font-normal text-sky-600 hover:underline">
+                              {measureCount} med.
+                            </button>
                           )}
                         </div>
                       </td>
@@ -756,6 +865,16 @@ export default function PresupuestosPage() {
                         )}
                       </td>
                     </tr>
+                    {measuresShown && (
+                      <tr className="bg-sky-50/50">
+                        <td colSpan={9} className="px-3 py-1.5">
+                          <div className="rounded-lg border border-sky-200 bg-white" style={{ marginLeft: depth * 18 + 24 }}>
+                            <MeasurementsTable state={measures[node.id]} />
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
                 {rows.length === 0 && (

@@ -1156,6 +1156,32 @@ export interface BudgetNode {
   is_manual: boolean;
   /** Partida con recursos (mano de obra, material...) creada desde Odoo */
   has_resources: boolean;
+  /** Nº de líneas de medición de la partida */
+  measure_count?: number;
+}
+
+export interface BudgetMeasurement {
+  id: number;
+  space: string;
+  name: string;
+  qty: number;
+  length: number;
+  width: number;
+  height: number;
+  formula: string;
+  subtotal: number;
+  /** agreed · null (no suma) · modified_approved · modified_pending */
+  characteristic: string;
+  characteristic_label: string;
+  stage: string;
+}
+
+export interface BudgetMeasurementsResponse {
+  success: boolean;
+  error?: unknown;
+  concept_id?: number;
+  measurements?: BudgetMeasurement[];
+  total?: number;
 }
 
 export interface BudgetEditorInfo {
@@ -1197,6 +1223,13 @@ export interface BudgetNodeValues {
 
 export const apiBudgetEditor = (token: string, budget_id: number): Promise<BudgetEditorResponse> =>
   post('/api/budget-editor', { budget_id }, token) as Promise<BudgetEditorResponse>;
+
+export const apiBudgetEditorMeasurements = (
+  token: string,
+  budget_id: number,
+  concept_id: number,
+): Promise<BudgetMeasurementsResponse> =>
+  post('/api/budget-editor/measurements', { budget_id, concept_id }, token) as Promise<BudgetMeasurementsResponse>;
 
 export const apiBudgetEditorCreate = (
   token: string,
