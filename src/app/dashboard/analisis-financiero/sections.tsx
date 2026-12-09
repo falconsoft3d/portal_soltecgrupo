@@ -55,7 +55,7 @@ function YearHead({ r, pc = true }: { r: AfResult; pc?: boolean }) {
   return (
     <>
       {r.y.map((y, i) => (
-        <Fragment key={y}>
+        <Fragment key={i}>
           <th className="n yr">{y}<ColPeriod r={r} i={i} /></th>
           {pc && <th className="n pc">%</th>}
           {i > 0 && <th className="n pc">Ind.</th>}
@@ -65,7 +65,21 @@ function YearHead({ r, pc = true }: { r: AfResult; pc?: boolean }) {
   );
 }
 
-function AfRows({ view, r, base }: { view: string[]; r: AfResult; base: Series }) {
+/** Cabecera mes a mes: «ene 2026» y su %, sin índice (cada columna es un mes). */
+function MonthHead({ r }: { r: AfResult }) {
+  return (
+    <>
+      {r.y.map((y, i) => (
+        <Fragment key={i}>
+          <th className="n yr" style={{ whiteSpace: 'nowrap' }}>{MONTH_ABBR[(r.m[i][0] ?? 1) - 1]} {y}</th>
+          <th className="n pc">%</th>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+function AfRows({ view, r, base, ix = true }: { view: string[]; r: AfResult; base: Series; ix?: boolean }) {
   return (
     <>
       {view.map((k) => {
@@ -81,7 +95,7 @@ function AfRows({ view, r, base }: { view: string[]; r: AfResult; base: Series }
               <Fragment key={i}>
                 <td className={`n ${cls(vals[i])}`}>{tot || !vals[i] ? afE(vals[i]) : <AfAmount k={key} i={i} r={r} label={lbl}>{afE(vals[i])}</AfAmount>}</td>
                 <td className="n pc">{base[i] ? afN2((100 * vals[i]) / base[i]) : ''}</td>
-                {i > 0 && <td className="n ix">{vals[i - 1] ? afN2(vals[i] / vals[i - 1]) : ''}</td>}
+                {ix && i > 0 && <td className="n ix">{vals[i - 1] ? afN2(vals[i] / vals[i - 1]) : ''}</td>}
               </Fragment>
             ))}
           </tr>
@@ -207,7 +221,12 @@ export function BalanceTab({ r }: { r: AfResult }) {
   );
 }
 
-export function ExplotacionTab({ r, employees, onEmployees }: { r: AfResult; employees: Series; onEmployees: (i: number, v: number) => void }) {
+export type PygMode = 'year' | 'month';
+
+export function ExplotacionTab({ r, employees, onEmployees, mode = 'year', onMode, rMonthly }: {
+  r: AfResult; employees: Series; onEmployees: (i: number, v: number) => void;
+  mode?: PygMode; onMode?: (m: PygMode) => void; rMonthly?: AfResult | null;
+}) {
   const prodRows: [string, Series, (v: number) => string][] = [
     ['Producción por empleado', r.prodEmp, afE], ['Coste de personal por empleado', r.costeEmp, afE],
     ['Producción por euro de sueldos', r.prodSue, afN2], ['Margen bruto por euro de sueldos', r.mbSue, afN2], ['Beneficio por euro de sueldos', r.bnSue, afN2],
@@ -215,7 +234,24 @@ export function ExplotacionTab({ r, employees, onEmployees }: { r: AfResult; emp
   return (
     <>
       <Note>Importes sin signo, como en la plantilla: la variación de existencias va en negativo si disminuyen, y los excesos de provisiones con signo menos. <b>%</b> = peso sobre la producción. Pulsa un importe para ver sus apuntes.</Note>
-      <div className="card"><h2>Cuenta de explotación · rentabilidad<SaberMas id="a_explotacion" /></h2><Tbl name="Cuenta de explotación · rentabilidad" className="tbl"><table className="aft"><thead><tr><th /><th>Concepto</th><YearHead r={r} /></tr></thead><tbody><AfRows view={AF_PYG} r={r} base={r.prod} /></tbody></table></Tbl></div>
+      <div className="card">
+        <div className="afhead">
+          <h2>Cuenta de explotación · rentabilidad<SaberMas id="a_explotacion" /></h2>
+          {onMode && (
+            <div className="subtabs" role="tablist" aria-label="Columnas de la cuenta de explotación">
+              <button type="button" aria-pressed={mode === 'year'} onClick={() => onMode('year')}>Por años</button>
+              <button type="button" aria-pressed={mode === 'month'} onClick={() => onMode('month')}>Por meses</button>
+            </div>
+          )}
+        </div>
+        {mode === 'month' ? (
+          rMonthly ? (
+            <Tbl name="Cuenta de explotación · rentabilidad por meses" className="tbl"><table className="aft"><thead><tr><th /><th>Concepto</th><MonthHead r={rMonthly} /></tr></thead><tbody><AfRows view={AF_PYG} r={rMonthly} base={rMonthly.prod} ix={false} /></tbody></table></Tbl>
+          ) : <div className="empty">Cargando los meses…</div>
+        ) : (
+          <Tbl name="Cuenta de explotación · rentabilidad" className="tbl"><table className="aft"><thead><tr><th /><th>Concepto</th><YearHead r={r} /></tr></thead><tbody><AfRows view={AF_PYG} r={r} base={r.prod} /></tbody></table></Tbl>
+        )}
+      </div>
       <div className="card">
         <h2>Plantilla y productividad <small>el nº de empleados no está en la contabilidad: escríbelo aquí</small><SaberMas id="a_plantilla" /></h2>
         <Tbl name="Plantilla y productividad" className="tbl">

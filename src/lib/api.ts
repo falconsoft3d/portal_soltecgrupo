@@ -1464,14 +1464,16 @@ export interface AccountingAnalysisResponse extends ApiResponse {
   retentions?: AccountingRetentionSummary;
   include_draft?: boolean;
   available_years?: number[];
+  /** Explotación mes a mes (si se pidió `monthly`): una columna por mes elegido ya empezado. */
+  monthly?: { years: number[]; months: number[]; days: number[]; values: Record<string, number[]> } | null;
 }
 
 /** Ejercicio a analizar y sus meses (vacío = año completo). */
 export interface AccountingPeriod { year: number; months: number[] }
 
 /** `periods`: ejercicios a comparar con sus meses (vacío = los 3 últimos años completos). */
-export const apiAccountingAnalysis = (token: string, company_ids: number[] = [], periods: AccountingPeriod[] = [], include_draft = true): Promise<AccountingAnalysisResponse> =>
-  post('/api/accounting/analysis', { company_ids, periods, include_draft }, token) as Promise<AccountingAnalysisResponse>;
+export const apiAccountingAnalysis = (token: string, company_ids: number[] = [], periods: AccountingPeriod[] = [], include_draft = true, monthly = false): Promise<AccountingAnalysisResponse> =>
+  post('/api/accounting/analysis', { company_ids, periods, include_draft, monthly }, token) as Promise<AccountingAnalysisResponse>;
 
 /** Parte del pendiente: solo deuda (por defecto), solo retenciones de garantía o ambas. */
 export type AccountingDebtPart = 'debt' | 'ret' | 'all';

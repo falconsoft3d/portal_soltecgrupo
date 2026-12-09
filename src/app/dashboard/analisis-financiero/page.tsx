@@ -8,7 +8,7 @@ import { useCompanySelection } from '../components/AccountingUi';
 import Shell from '../components/cuadro/Shell';
 import { e0, e2 } from '../components/cuadro/lib';
 import {
-  AfDrillCtx, BalanceTab, CuentasTab, ExplotacionTab, GraficosTab, MasasTab, OriAplTab, Ratios1Tab, Ratios2Tab, ResumenTab,
+  AfDrillCtx, BalanceTab, PygMode, CuentasTab, ExplotacionTab, GraficosTab, MasasTab, OriAplTab, Ratios1Tab, Ratios2Tab, ResumenTab,
   UmbralTab, ValorAnadidoTab,
 } from './sections';
 import YearMonthSelect from './YearMonthSelect';
@@ -24,6 +24,7 @@ const TAB_KEY = 'portal_af_tab_v1';
 const EMP_KEY = 'portal_af_employees_v1';
 const DRAFT_KEY = 'portal_af_include_draft_v1';
 const PERIODS_KEY = 'portal_af_periods_v1';
+const PYG_MODE_KEY = 'portal_af_pyg_mode_v1';
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -74,12 +75,18 @@ export default function AnalisisFinancieroPage() {
   const [includeDraft, setIncludeDraft] = useState<boolean>(() => readJson<boolean>(DRAFT_KEY, true) !== false);
   const [employeesStore, setEmployeesStore] = useState<Record<string, number>>(() => readJson(EMP_KEY, {}));
   const setTab = (t: TabKey) => { setTabState(t); writeJson(TAB_KEY, t); };
+  // Cuenta de explotación por años (como siempre) o mes a mes
+  const [pygMode, setPygModeState] = useState<PygMode>(() => (readJson<string>(PYG_MODE_KEY, 'year') === 'month' ? 'month' : 'year'));
+  const setPygMode = (m: PygMode) => {
+    if (m === pygMode) return;
+    setLoading(true); setPygModeState(m); writeJson(PYG_MODE_KEY, m);
+  };
 
   useEffect(() => {
     const token = getToken();
     if (!token) return;
     let cancelled = false;
-    apiAccountingAnalysis(token, selected, periods, includeDraft)
+    apiAccountingAnalysis(token, selected, periods, includeDraft, pygMode === 'month')
       .then((res) => {
         if (cancelled) return;
         if (res.success) { setData(res); setError(''); }
@@ -88,7 +95,7 @@ export default function AnalisisFinancieroPage() {
       .catch(() => { if (!cancelled) setError('Error de conexión.'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [selected, periods, includeDraft]);
+  }, [selected, periods, includeDraft, pygMode]);
 
   const changeCompanies = (ids: number[]) => { setLoading(true); setSelected(ids); };
   const changePeriods = (next: AccountingPeriod[]) => {
@@ -119,6 +126,11 @@ export default function AnalisisFinancieroPage() {
     if (!data?.success || !data.years || !data.values) return null;
     return afCalc(data.years, data.days ?? data.years.map(() => 365), { ...data.values, empleados: employees }, data.months_by_year ?? []);
   }, [data, employees]);
+  const rMonthly = useMemo(() => {
+    const mo = data?.success ? data.monthly : null;
+    if (!mo || !mo.years.length) return null;
+    return afCalc(mo.years, mo.days, mo.values, mo.months.map((m) => [m]));
+  }, [data]);
 
   const companies = data?.companies ?? [];
   const sel = data?.selected_company_ids ?? [];
@@ -188,7 +200,7 @@ export default function AnalisisFinancieroPage() {
             ) : (
               <>
                 {tab === 'balance' && <BalanceTab r={r} />}
-                {tab === 'explotacion' && <ExplotacionTab r={r} employees={employees} onEmployees={setEmployees} />}
+                {tab === 'explotacion' && <ExplotacionTab r={r} employees={employees} onEmployees={setEmployees} mode={pygMode} onMode={setPygMode} rMonthly={rMonthly} />}
                 {tab === 'masas' && <MasasTab r={r} />}
                 {tab === 'resumen' && <ResumenTab r={r} />}
                 {tab === 'ratios1' && <Ratios1Tab r={r} />}
