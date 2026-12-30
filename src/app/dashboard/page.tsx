@@ -92,16 +92,6 @@ const costCenters: CostCenter[] = [
   { name: 'OTROS GASTOS', amount: '€121.8k', cte: '6.7%', fact: '4.8%', color: 'bg-zinc-400' },
 ];
 
-const projectBarsFallback = [
-  { name: 'Nuevo H. Belen', values: [180, 120, 80] },
-  { name: 'Nuevo AZ Inver', values: [90, 65, 38] },
-  { name: 'Comercial HCCCM', values: [260, 210, 115] },
-  { name: 'Hotel Los Vientos', values: [130, 100, 70] },
-  { name: 'Centro Sol Arraya', values: [50, 35, 22] },
-  { name: 'IES San Miguel Ac...', values: [75, 60, 35] },
-  { name: 'Anillo Sol Vientos', values: [18, 12, 6] },
-];
-
 const detailRows = [
   { name: 'Materiales', records: '16 líneas', amount: '€865.0k', color: 'text-sky-500', icon: '📦' },
   { name: 'Asistencias', records: '11 fichajes', amount: '€473.0k', color: 'text-emerald-500', icon: '👷' },
@@ -373,7 +363,8 @@ export default function DashboardPage() {
   const [selectedMonthIndex, setSelectedMonthIndex] = useState<number>(() => {
     if (typeof window === 'undefined') return 6;
     const v = localStorage.getItem('dash_monthIndex');
-    return v !== null ? Number(v) : new Date().getMonth() + 1;
+    // Índice 0-11: en diciembre no hay mes siguiente
+    return Math.min(v !== null ? Number(v) : new Date().getMonth() + 1, 11);
   });
   const [selectedYear, setSelectedYear] = useState<number>(() => {
     if (typeof window === 'undefined') return currentYear;
@@ -704,17 +695,7 @@ export default function DashboardPage() {
       if (filteredBars.length > 0) return filteredBars;
     }
 
-    if (dynamicBars.length > 0) return dynamicBars;
-
-    return projectBarsFallback.map((item) => ({
-      name: item.name,
-      material: 0,
-      attendance: item.values[0],
-      partner: item.values[1],
-      shipment: item.values[2],
-      other: 0,
-      total: item.values[0] + item.values[1] + item.values[2],
-    }));
+    return dynamicBars;
   }, [materialData.rows, attendanceData.rows, partnerAttendanceData.rows, shipmentData.rows, otherExpenseData.rows, selectedProjectId, projects]);
 
   const maxProjectTotal = useMemo(() => {
@@ -932,6 +913,10 @@ export default function DashboardPage() {
     apiProjects(token).then((res) => {
       if (!res.success || !res.projects?.length) return;
       setProjects(res.projects);
+      // Descartar compañías guardadas en las que este usuario no tiene obras: dejarían
+      // el dashboard vacío y el selector no se muestra si solo hay una compañía.
+      const companyIds = new Set(res.projects.map((p) => p.company_id));
+      setSelectedCompanyIds((prev) => (prev.every((id) => companyIds.has(id)) ? prev : prev.filter((id) => companyIds.has(id))));
     });
   }, []);
 
@@ -1833,6 +1818,9 @@ export default function DashboardPage() {
                     style={{ width: `${Math.max(projectBars.length * 92, 720)}px` }}
                   >
                   <div className="flex h-full items-end gap-2">
+                    {projectBars.length === 0 && (
+                      <p className="self-center text-sm text-slate-400">Sin datos en el periodo seleccionado.</p>
+                    )}
                     {projectBars.map((project, index) => (
                       <div key={project.name} className="flex h-full w-[84px] shrink-0 flex-col items-center justify-end gap-2">
                         <div className="flex h-full w-8 flex-col justify-end overflow-hidden rounded border border-slate-300/80 bg-white/50">

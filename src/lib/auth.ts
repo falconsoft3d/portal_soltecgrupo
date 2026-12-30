@@ -124,8 +124,25 @@ export function removeToken(): void {
 
 const PARTNER_KEY = 'portal_partner_info';
 
+// Filtros de obra/compañía/periodo que cada pantalla recuerda en el navegador
+const USER_FILTER_KEYS = [
+  'dash_filterMode',
+  'dash_monthIndex',
+  'dash_year',
+  'dash_projectId',
+  'dash_companyIds',
+  'presupuestos_filter',
+  'objetivos_filter',
+  'mano_de_obra_filter',
+];
+
 export function setPartnerInfo(partner: Record<string, unknown>): void {
   if (typeof window === 'undefined') return;
+  // Si entra otro usuario en este navegador, no debe heredar los filtros del anterior
+  const previous = getPartnerInfo();
+  if (previous && previous.id !== partner.id) {
+    USER_FILTER_KEYS.forEach((key) => localStorage.removeItem(key));
+  }
   localStorage.setItem(PARTNER_KEY, JSON.stringify(partner));
 }
 
