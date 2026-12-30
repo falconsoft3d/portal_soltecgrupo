@@ -40,9 +40,6 @@ type Kpi = {
 
 type CostCenter = {
   name: string;
-  amount: string;
-  cte: string;
-  fact: string;
   color: string;
 };
 
@@ -85,11 +82,11 @@ const kpis: Kpi[] = [
 ];
 
 const costCenters: CostCenter[] = [
-  { name: 'MATERIALES', amount: '€865.0k', cte: '47.8%', fact: '34.2%', color: 'bg-sky-500' },
-  { name: 'ASISTENCIAS', amount: '€473.0k', cte: '26.2%', fact: '18.7%', color: 'bg-emerald-500' },
-  { name: 'ASIST. PARTNER', amount: '€305.0k', cte: '16.9%', fact: '12.1%', color: 'bg-rose-500' },
-  { name: 'VIAJES', amount: '€43.0k', cte: '2.4%', fact: '1.7%', color: 'bg-amber-500' },
-  { name: 'OTROS GASTOS', amount: '€121.8k', cte: '6.7%', fact: '4.8%', color: 'bg-zinc-400' },
+  { name: 'MATERIALES', color: 'bg-sky-500' },
+  { name: 'ASISTENCIAS', color: 'bg-emerald-500' },
+  { name: 'ASIST. PARTNER', color: 'bg-rose-500' },
+  { name: 'VIAJES', color: 'bg-amber-500' },
+  { name: 'OTROS GASTOS', color: 'bg-zinc-400' },
 ];
 
 const detailRows = [
@@ -606,44 +603,37 @@ export default function DashboardPage() {
     [filterMode, invoicedData.totalAmount, totalCostAmount, aappData.totalAmount, aappDisplayAmount, resultAmount, marginPercent],
   );
 
-  const costCentersView = useMemo(
-    () =>
-      costCenters.map((center) =>
-        center.name === 'MATERIALES'
-          ? {
-              ...center,
-              amount: formatCompactAmount(materialData.totalAmount),
-            }
-          : center.name === 'ASISTENCIAS'
-          ? {
-              ...center,
-              amount: formatCompactAmount(attendanceData.totalAmount),
-            }
-          : center.name === 'ASIST. PARTNER'
-            ? {
-                ...center,
-                amount: formatCompactAmount(partnerAttendanceData.totalAmount),
-              }
-          : center.name === 'VIAJES'
-            ? {
-                ...center,
-                amount: formatCompactAmount(shipmentData.totalAmount),
-              }
-          : center.name === 'OTROS GASTOS'
-            ? {
-                ...center,
-                amount: formatCompactAmount(otherExpenseData.totalAmount),
-              }
-          : center,
-      ),
-    [
-      attendanceData.totalAmount,
-      partnerAttendanceData.totalAmount,
-      shipmentData.totalAmount,
-      otherExpenseData.totalAmount,
-      materialData.totalAmount,
-    ],
-  );
+  const costCentersView = useMemo(() => {
+    const amounts: Record<string, number> = {
+      MATERIALES: materialData.totalAmount,
+      ASISTENCIAS: attendanceData.totalAmount,
+      'ASIST. PARTNER': partnerAttendanceData.totalAmount,
+      VIAJES: shipmentData.totalAmount,
+      'OTROS GASTOS': otherExpenseData.totalAmount,
+    };
+    // % sobre el coste total y sobre lo facturado; sin base no hay porcentaje que mostrar
+    const percentOf = (amount: number, base: number) => (base ? `${((amount / base) * 100).toFixed(1)}%` : '—');
+
+    return costCenters.map((center) => {
+      const amount = amounts[center.name] ?? 0;
+      const costShare = totalCostAmount ? (amount / totalCostAmount) * 100 : 0;
+      return {
+        ...center,
+        amount: formatCompactAmount(amount),
+        cte: percentOf(amount, totalCostAmount),
+        fact: percentOf(amount, invoicedData.totalAmount),
+        barWidth: `${Math.min(Math.max(costShare, 0), 100)}%`,
+      };
+    });
+  }, [
+    materialData.totalAmount,
+    attendanceData.totalAmount,
+    partnerAttendanceData.totalAmount,
+    shipmentData.totalAmount,
+    otherExpenseData.totalAmount,
+    totalCostAmount,
+    invoicedData.totalAmount,
+  ]);
 
   const donutData = useMemo(
     () => [
@@ -1736,7 +1726,7 @@ export default function DashboardPage() {
                   <p translate="no" className={`mt-0.5 text-3xl font-extrabold ${center.color.replace('bg-', 'text-')}`}>{center.amount}</p>
                   <p className="mt-0.5 text-xs text-slate-500">{center.cte} cte • {center.fact} fact.</p>
                   <div className="mt-1.5 h-0.5 overflow-hidden rounded bg-slate-200">
-                    <div className={`h-full ${center.color}`} style={{ width: center.cte }} />
+                    <div className={`h-full ${center.color}`} style={{ width: center.barWidth }} />
                   </div>
                 </article>
               ))}
